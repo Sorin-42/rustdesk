@@ -52,12 +52,15 @@ pub fn core_main() -> Option<CoreMainAction> {
         crate::common::init_sodium();
         crate::platform::linux::dispatch_wayland_display_probe();
         crate::load_custom_client();
+        crate::desk::init();
     }
     if !crate::common::global_init() {
         return None;
     }
     #[cfg(not(all(target_os = "linux", feature = "drm")))]
     crate::load_custom_client();
+    #[cfg(not(all(target_os = "linux", feature = "drm")))]
+    crate::desk::init();
     #[cfg(windows)]
     if !crate::platform::windows::bootstrap() {
         // return None to terminate the process

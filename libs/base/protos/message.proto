@@ -86,6 +86,9 @@ message LoginRequest {
   string avatar = 17;
   bytes trusted_device_v2_token = 18;
   bool trusted_device_v2_supported = 19;
+  // Desk Gateway: mediator ticket and the device's proof over the host's challenge.
+  string desk_ticket = 101;
+  bytes desk_sig = 102;
 }
 
 message Terminal {
