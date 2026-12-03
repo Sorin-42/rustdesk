@@ -55,8 +55,13 @@ log() { printf '\n== %s\n' "$*"; }
 
 # ---------------------------------------------------------------- toolchain (cached in $TOOLCHAIN)
 FLUTTER_DIR="$TOOLCHAIN/flutter-$FLUTTER_VERSION"
+NASM_DIR="$TOOLCHAIN/nasm-2.16.03"
 export VCPKG_ROOT="$TOOLCHAIN/vcpkg"
 export PATH="$FLUTTER_DIR/bin:$HOME/.cargo/bin:$PATH"
+# NASM 2.16 (upstream pins it; Homebrew's 3.x breaks aom's x86 assembly). The official build is
+# x86-only, so on Apple silicon it needs Rosetta; it is only on PATH when it actually runs.
+use_nasm() { if "$NASM_DIR/nasm" -v >/dev/null 2>&1; then export PATH="$NASM_DIR:$PATH"; fi; }
+use_nasm
 if [ "$SKIP_DEPS" = 0 ]; then
   log "Homebrew packages"
   command -v brew >/dev/null || { echo "Install Homebrew first: https://brew.sh" >&2; exit 1; }
@@ -64,13 +69,25 @@ if [ "$SKIP_DEPS" = 0 ]; then
   for p in create-dmg pkg-config cocoapods gnu-sed; do
     brew list "$p" >/dev/null 2>&1 || brew install "$p"
   done
-  if [ "$ARCH" = x86_64 ] && ! nasm -v 2>/dev/null | grep -q "version 2\."; then
-    # aom needs NASM 2.x (Homebrew ships 3.x); same pinned zip as upstream CI.
-    curl -fsSLO https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
-    echo "0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm-2.16.03-macosx.zip" | shasum -a 256 -c -
-    unzip -oq nasm-2.16.03-macosx.zip -d "$TOOLCHAIN" && rm nasm-2.16.03-macosx.zip
-    export PATH="$TOOLCHAIN/nasm-2.16.03:$PATH"
+  log "NASM"
+  if [ ! -f "$NASM_DIR/nasm" ]; then
+    # same pinned zip as upstream CI (aom's vcpkg port requires NASM on every Mac)
+    curl -fsSL -o "$TOOLCHAIN/nasm.zip" https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
+    (cd "$TOOLCHAIN" && echo "0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm.zip" | shasum -a 256 -c -)
+    unzip -oq "$TOOLCHAIN/nasm.zip" -d "$TOOLCHAIN" && rm "$TOOLCHAIN/nasm.zip"
   fi
+  use_nasm
+  if ! nasm -v >/dev/null 2>&1; then
+    if [ "$ARCH" = arm64 ]; then
+      # No Rosetta: on Apple silicon nothing is assembled with NASM (aom/libvpx/ffmpeg use
+      # ARM assembly); vcpkg only has to find one, so Homebrew's NASM 3 is fine here.
+      echo "NASM 2.16 needs Rosetta; using Homebrew's nasm instead (not used for ARM code)"
+      brew list nasm >/dev/null 2>&1 || brew install nasm
+    else
+      echo "NASM 2.16 doesn't run on this Mac" >&2; exit 1
+    fi
+  fi
+  nasm -v
 
   log "Rust $MAC_RUST_VERSION"
   command -v rustup >/dev/null || { echo "Install Rust first: https://rustup.rs" >&2; exit 1; }
