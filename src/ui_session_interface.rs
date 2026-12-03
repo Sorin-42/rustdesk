@@ -1979,6 +1979,10 @@ pub async fn io_loop<T: InvokeUiSession>(handler: Session<T>, round: u32) {
     *handler.sender.write().unwrap() = Some(sender.clone());
     let token = LocalConfig::get_option("access_token");
     let key = crate::get_key(false).await;
+    if crate::desk::is_operator() && (handler.is_port_forward() || handler.is_terminal() || handler.is_view_camera()) {
+        handler.msgbox("error", "Desk", "Only screen sessions and the Shelf are available.", "");
+        return;
+    }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     if handler.is_port_forward() {
         handler.lc.write().unwrap().port_forward_mux = crate::port_forward::mux_enabled();
@@ -2074,6 +2078,33 @@ pub async fn io_loop<T: InvokeUiSession>(handler: Session<T>, round: u32) {
         crate::port_forward::wait_for_tunnel_close_reasons().await;
         return;
     }
+    // Desk Gateway: a fresh single-use ticket for every connection attempt (X1 → X4–X7).
+    let token = if crate::desk::is_operator() {
+        let perm = if handler.is_file_transfer() {
+            "files"
+        } else if handler.get_option("desk-perm".to_owned()) == "view" {
+            "view"
+        } else {
+            "control"
+        };
+        let id = handler.get_id();
+        match hbb_common::tokio::task::spawn_blocking(move || crate::desk::operator::ticket_for(&id, perm)).await {
+            Ok(Ok(ticket)) => {
+                handler.lc.write().unwrap().desk_ticket = ticket.clone();
+                ticket
+            }
+            Ok(Err(msg)) => {
+                handler.msgbox("error", "Desk", &msg, "");
+                return;
+            }
+            Err(_) => {
+                handler.msgbox("error", "Desk", "Could not reach the Desk server.", "");
+                return;
+            }
+        }
+    } else {
+        token
+    };
     let mut remote = Remote::new(handler, receiver, sender);
     remote.io_loop(&key, &token, round).await;
     let _ = remote.sync_jobs_status_to_local().await;

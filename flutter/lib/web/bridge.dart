@@ -1704,6 +1704,16 @@ class RustdeskImpl {
     return false;
   }
 
+  // Desk Gateway: the web client is not a Desk operator.
+  Future<String> deskCall(
+      {required String method, required String args, dynamic hint}) {
+    return Future.value('{"ok":false,"error":"unsupported"}');
+  }
+
+  String deskRole({dynamic hint}) {
+    return '';
+  }
+
   bool isOutgoingOnly({dynamic hint}) {
     return false;
   }

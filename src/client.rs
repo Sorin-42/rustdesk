@@ -1131,6 +1131,7 @@ impl Client {
                             rr.uuid,
                             rr.relay_server,
                             &key,
+                            &token,
                             conn_type,
                             my_addr.is_ipv4(),
                         );
@@ -1848,7 +1849,7 @@ impl Client {
         if !succeed {
             bail!("Timeout");
         }
-        Self::create_relay(peer, uuid, relay_server, key, conn_type, ipv4).await
+        Self::create_relay(peer, uuid, relay_server, key, token, conn_type, ipv4).await
     }
 
     /// Create a relay connection to the server.
@@ -1857,6 +1858,7 @@ impl Client {
         uuid: String,
         relay_server: String,
         key: &str,
+        token: &str,
         conn_type: ConnType,
         ipv4: bool,
     ) -> ResultType<Stream> {
@@ -1876,6 +1878,8 @@ impl Client {
             id: peer.to_owned(),
             uuid,
             conn_type: conn_type.into(),
+            // Desk Gateway: hbbr only joins a pair when one leg carries a ticket.
+            token: if crate::desk::is_operator() { token.to_owned() } else { String::new() },
             ..Default::default()
         });
         conn.send(&msg_out).await?;
@@ -2832,6 +2836,8 @@ struct ConnToken {
 #[derive(Default)]
 pub struct LoginConfigHandler {
     id: String,
+    /// Desk Gateway: this connection's ticket (empty in stock builds).
+    pub desk_ticket: String,
     pub conn_type: ConnType,
     pub is_terminal_admin: bool,
     hash: Hash,
@@ -3876,6 +3882,13 @@ impl LoginConfigHandler {
         if self.skips_saved_password() {
             lr.password.clear();
         }
+        if !self.desk_ticket.is_empty() {
+            // Desk Gateway: the ticket plus a device-key signature over the host's challenge
+            // replaces the password (PROTOCOL.md, desk_sig).
+            lr.password.clear();
+            lr.desk_ticket = self.desk_ticket.clone();
+            lr.desk_sig = crate::desk::operator::sign_login(&self.desk_ticket, &self.hash.challenge).into();
+        }
         match self.conn_type {
             ConnType::FILE_TRANSFER => lr.set_file_transfer(FileTransfer {
                 dir: self.get_remote_dir(),
@@ -4657,6 +4670,15 @@ pub async fn handle_hash(
     peer: &mut Stream,
 ) -> bool {
     lc.write().unwrap().hash = hash.clone();
+    // Desk Gateway: no password prompt; the ticket and device key log in.
+    if crate::desk::is_operator() {
+        if lc.read().unwrap().desk_ticket.is_empty() {
+            interface.msgbox("error", "Desk", "Start sessions from the Desk home screen.", "");
+            return false;
+        }
+        allow_err!(send_login(lc.clone(), "".to_owned(), "".to_owned(), Vec::new(), trust, peer).await);
+        return true;
+    }
     // Take care of password application order
 
     // switch_uuid

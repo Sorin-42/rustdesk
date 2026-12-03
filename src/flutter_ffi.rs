@@ -1164,6 +1164,17 @@ pub fn main_get_version() -> String {
     get_version()
 }
 
+/// Desk Gateway: one entry point for the operator screens (enroll, verify, hosts…).
+/// `args` and the result are JSON; see src/desk/operator.rs `call_json`.
+pub fn desk_call(method: String, args: String) -> String {
+    crate::desk::operator::call_json(&method, &args)
+}
+
+/// Desk Gateway: "operator", "host" or "off" (stock RustDesk).
+pub fn desk_role() -> SyncReturn<String> {
+    SyncReturn(crate::desk::role().to_owned())
+}
+
 pub fn main_get_fav() -> Vec<String> {
     get_fav()
 }

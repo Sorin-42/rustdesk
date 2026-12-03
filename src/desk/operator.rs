@@ -1,0 +1,357 @@
+//! Operator build: device key, enrollment, monthly code, access token, tickets (X1), login proof.
+//!
+//! Storage (RustDesk config dir, mode 0600): `desk_device.key` (P-256, software for now — the
+//! mediator then grants `trust_days_soft`), `desk_state.json` (device id, device credential,
+//! trust expiry). TODO(hardware key): move the key into the Secure Enclave / TPM.
+
+use super::API_URL;
+use hbb_common::config::Config;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+#[derive(Default, Clone, serde::Serialize, serde::Deserialize)]
+struct State {
+    #[serde(default)]
+    device_id: String,
+    #[serde(default)]
+    enroll_id: String,
+    #[serde(default)]
+    link: String,
+    #[serde(default)]
+    dc: String,
+    #[serde(default)]
+    trusted_until: i64,
+    #[serde(default)]
+    challenge_id: String,
+    #[serde(default)]
+    revoked: bool,
+}
+
+struct Session {
+    token: String,
+    expires: i64,
+    info: Value,
+}
+
+static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+
+/// Drop the cached access token (the next call renews it with the device credential).
+pub fn forget_session() {
+    *SESSION.lock().unwrap() = None;
+}
+static LOCK: Mutex<()> = Mutex::new(());
+
+fn dir() -> PathBuf {
+    Config::path("")
+}
+fn key_path() -> PathBuf {
+    dir().join("desk_device.key")
+}
+fn state_path() -> PathBuf {
+    dir().join("desk_state.json")
+}
+
+fn write_private(path: &PathBuf, data: &[u8]) -> Result<(), String> {
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+fn load_state() -> State {
+    std::fs::read(state_path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+fn save_state(s: &State) -> Result<(), String> {
+    write_private(&state_path(), &serde_json::to_vec(s).unwrap())
+}
+
+fn device_key() -> Result<desk_auth::SoftKey, String> {
+    if let Ok(h) = std::fs::read_to_string(key_path()) {
+        if let Ok(raw) = hex::decode(h.trim()) {
+            return desk_auth::SoftKey::from_bytes(&raw).map_err(|e| e.to_string());
+        }
+    }
+    let k = desk_auth::SoftKey::generate();
+    write_private(&key_path(), hex::encode(k.to_bytes()).as_bytes())?;
+    Ok(k)
+}
+
+/// Wipe the key and state (revoked, or "sign out of this computer").
+fn wipe() {
+    let _ = std::fs::remove_file(key_path());
+    let _ = std::fs::remove_file(state_path());
+    *SESSION.lock().unwrap() = None;
+}
+
+#[derive(Debug)]
+pub struct ApiErr {
+    pub status: u16,
+    pub error: String,
+    pub message: String,
+    pub body: Value,
+}
+
+impl ApiErr {
+    fn local(error: &str, message: &str) -> Self {
+        ApiErr { status: 0, error: error.into(), message: message.into(), body: Value::Null }
+    }
+    pub fn to_json(&self) -> Value {
+        let mut v = if self.body.is_object() { self.body.clone() } else { json!({}) };
+        v["ok"] = false.into();
+        v["status"] = self.status.into();
+        v["error"] = self.error.clone().into();
+        if v["message"].is_null() {
+            v["message"] = self.message.clone().into();
+        }
+        v
+    }
+}
+
+pub(crate) fn api_url() -> String {
+    API_URL.map(str::to_owned).unwrap_or_else(|| hbb_common::config::LocalConfig::get_option("desk-api-url"))
+}
+
+/// Signed request; every response must carry a valid K1 signature (R-UI-3).
+fn call(method: &str, path: &str, body: Option<&Value>, who: &str, bearer: Option<&str>) -> Result<Value, ApiErr> {
+    let keys = super::k1().ok_or_else(|| ApiErr::local("not_configured", "this build has no mediator keys"))?;
+    let base = api_url();
+    if base.is_empty() {
+        return Err(ApiErr::local("not_configured", "this build has no API address"));
+    }
+    let key = device_key().map_err(|e| ApiErr::local("key", &e))?;
+    let raw = body.map(|b| serde_json::to_vec(b).unwrap()).unwrap_or_default();
+    let (ts, nonce, sig) = desk_auth::sign_request(&key, method, path, &raw, desk_auth::now());
+    let http = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| ApiErr::local("network", &e.to_string()))?;
+    let mut req = if method == "GET" { http.get(format!("{base}{path}")) } else { http.post(format!("{base}{path}")).header("content-type", "application/json").body(raw) };
+    req = req.header("desk-device", who).header("desk-ts", ts).header("desk-nonce", &nonce).header("desk-sig", sig);
+    if let Some(b) = bearer {
+        req = req.header("authorization", format!("Bearer {b}"));
+    }
+    let res = req.send().map_err(|e| ApiErr::local("network", &format!("{e}")))?;
+    let status = res.status().as_u16();
+    let kid = res.headers().get("desk-kid").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
+    let rsig = res.headers().get("desk-resp-sig").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
+    let bytes = res.bytes().map_err(|e| ApiErr::local("network", &e.to_string()))?;
+    if desk_auth::verify_response(&keys, &kid, status, &nonce, &bytes, &rsig).is_err() {
+        // Captive portal, TLS-intercepting proxy or a tampered response (UI-08): refuse.
+        return Err(ApiErr::local("unsigned", "the server's answer wasn't signed by your Desk server; check your network"));
+    }
+    let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    if (200..300).contains(&status) {
+        Ok(v)
+    } else {
+        let error = v["error"].as_str().unwrap_or("error").to_owned();
+        if error == "revoked" {
+            wipe(); // UI-06: credential and key wiped
+        }
+        if error == "clock_skew" {
+            return Err(ApiErr { status, error, message: "Your computer's clock is off. Fix it and try again. / 请检查系统时间。".into(), body: v });
+        }
+        Err(ApiErr { status, message: v["message"].as_str().unwrap_or("").to_owned(), error, body: v })
+    }
+}
+
+fn device_name() -> String {
+    crate::common::hostname()
+}
+
+// ------------------------------------------------------------------ flows (S1–S6)
+pub fn status() -> Value {
+    let st = load_state();
+    let now = desk_auth::now();
+    let state = if st.revoked {
+        "revoked"
+    } else if st.device_id.is_empty() {
+        "unenrolled"
+    } else if st.dc.is_empty() {
+        if st.trusted_until == 0 && !st.enroll_id.is_empty() { "pending" } else { "untrusted" }
+    } else if st.trusted_until <= now {
+        "untrusted"
+    } else {
+        "trusted"
+    };
+    let info = SESSION.lock().unwrap().as_ref().map(|s| s.info.clone()).unwrap_or(Value::Null);
+    json!({"ok": true, "state": state, "device_id": st.device_id, "trusted_until": st.trusted_until,
+           "days_left": ((st.trusted_until - now) / 86400).max(0), "link": st.link, "device_name": device_name(),
+           "hw_backed": false, "role": super::role(), "api": api_url(), "operator": info["operator"].clone(), "caps": info["caps"].clone(),
+           "min_version": info["min_version"].clone(), "version": crate::VERSION})
+}
+
+pub fn enroll(invite: &str, name: &str) -> Result<Value, ApiErr> {
+    let _g = LOCK.lock().unwrap();
+    let key = device_key().map_err(|e| ApiErr::local("key", &e))?;
+    let name = if name.trim().is_empty() { device_name() } else { name.trim().to_owned() };
+    let platform = hbb_common::whoami::platform().to_string().to_lowercase();
+    let body = json!({"invite": invite, "device_pub": key.public_b64(), "platform": platform, "name": name, "hw_backed": false});
+    let v = call("POST", "/v1/enroll", Some(&body), "new", None)?;
+    let st = State {
+        device_id: v["device_id"].as_str().unwrap_or("").into(),
+        enroll_id: v["enroll_id"].as_str().unwrap_or("").into(),
+        link: v["link"].as_str().unwrap_or("").into(),
+        ..Default::default()
+    };
+    save_state(&st).map_err(|e| ApiErr::local("storage", &e))?;
+    Ok(v)
+}
+
+pub fn enroll_status() -> Result<Value, ApiErr> {
+    let st = load_state();
+    let v = call("GET", &format!("/v1/enroll/{}", st.enroll_id), None, &st.device_id, None)?;
+    if v["status"] == "denied" {
+        wipe();
+    }
+    Ok(v)
+}
+
+pub fn verify_start() -> Result<Value, ApiErr> {
+    let mut st = load_state();
+    let v = call("POST", "/v1/verify/start", Some(&json!({})), &st.device_id, None)?;
+    st.challenge_id = v["challenge_id"].as_str().unwrap_or("").into();
+    save_state(&st).map_err(|e| ApiErr::local("storage", &e))?;
+    Ok(v)
+}
+
+pub fn verify_finish(code: &str) -> Result<Value, ApiErr> {
+    let mut st = load_state();
+    let v = call("POST", "/v1/verify/finish", Some(&json!({"challenge_id": st.challenge_id, "code": code})), &st.device_id, None)?;
+    st.dc = v["dc"].as_str().unwrap_or("").into();
+    st.trusted_until = v["trusted_until"].as_i64().unwrap_or(0);
+    st.challenge_id.clear();
+    save_state(&st).map_err(|e| ApiErr::local("storage", &e))?;
+    *SESSION.lock().unwrap() = None;
+    Ok(json!({"ok": true, "trusted_until": st.trusted_until}))
+}
+
+/// Access token (15 min), silently renewed with the device credential (R-UI-1).
+pub fn ensure_session() -> Result<String, ApiErr> {
+    let now = desk_auth::now();
+    if let Some(s) = SESSION.lock().unwrap().as_ref() {
+        if s.expires > now + 30 {
+            return Ok(s.token.clone());
+        }
+    }
+    let _g = LOCK.lock().unwrap();
+    let mut st = load_state();
+    if st.dc.is_empty() {
+        return Err(ApiErr::local("untrusted", "verify this computer with a code first"));
+    }
+    match call("POST", "/v1/session", Some(&json!({"dc": st.dc})), &st.device_id, None) {
+        Ok(v) => {
+            let token = v["access_token"].as_str().unwrap_or("").to_owned();
+            *SESSION.lock().unwrap() = Some(Session { token: token.clone(), expires: now + v["expires_in"].as_i64().unwrap_or(900), info: v });
+            Ok(token)
+        }
+        Err(e) => {
+            if e.error == "expired" || e.error == "unknown" {
+                st.dc.clear(); // day 30: back to the code screen (UI-05)
+                let _ = save_state(&st);
+            }
+            if e.error == "revoked" || e.error == "lockdown" {
+                st.revoked = true;
+                let _ = save_state(&st);
+            }
+            Err(e)
+        }
+    }
+}
+
+fn authed(method: &str, path: &str, body: Option<&Value>) -> Result<Value, ApiErr> {
+    let token = ensure_session()?;
+    let st = load_state();
+    match call(method, path, body, &st.device_id, Some(&token)) {
+        Err(e) if e.error == "token_expired" => {
+            *SESSION.lock().unwrap() = None;
+            let token = ensure_session()?;
+            call(method, path, body, &st.device_id, Some(&token))
+        }
+        r => r,
+    }
+}
+
+pub fn hosts() -> Result<Value, ApiErr> {
+    authed("GET", "/v1/hosts", None)
+}
+
+pub fn notify(host_id: &str) -> Result<Value, ApiErr> {
+    authed("POST", &format!("/v1/hosts/{host_id}/notify"), Some(&json!({})))
+}
+
+pub fn signout() -> Result<Value, ApiErr> {
+    let st = load_state();
+    let r = call("POST", "/v1/signout", Some(&json!({})), &st.device_id, None);
+    wipe();
+    r.or(Ok(json!({"ok": true})))
+}
+
+/// A fresh 60-second ticket for `rustdesk_id` (control | view | files). Called by the session
+/// io_loop right before every connection attempt (tickets are single-use on the Mac).
+pub fn ticket_for(rustdesk_id: &str, perm: &str) -> Result<String, String> {
+    let v = authed("POST", "/v1/tickets", Some(&json!({"rustdesk_id": rustdesk_id, "perm": perm}))).map_err(|e| user_message(&e))?;
+    v["ticket"].as_str().map(str::to_owned).ok_or_else(|| "Desk: no ticket in the answer".into())
+}
+
+/// `desk_sig` for the host's challenge (PROTOCOL.md).
+pub fn sign_login(ticket: &str, challenge: &str) -> Vec<u8> {
+    match device_key() {
+        Ok(k) => desk_auth::sign_login(&k, ticket, challenge).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
+}
+
+pub fn user_message(e: &ApiErr) -> String {
+    match e.error.as_str() {
+        "busy" => format!("In use by {}. / {} 正在使用。", e.body["busy_by"].as_str().unwrap_or("someone"), e.body["busy_by"].as_str().unwrap_or("")),
+        "offline" => "This Mac is offline. / 此 Mac 离线。".into(),
+        "getting_ready" => "This Mac is getting ready for the next person; try again in a few seconds. / 正在准备中，请稍后重试。".into(),
+        "needs_wipe" => "This Mac is being reassigned. / 此 Mac 正在重新分配。".into(),
+        "not_holding" => "Open a screen session first; the Shelf works during your session. / 请先连接屏幕，Shelf 仅在会话中可用。".into(),
+        "not_allowed" => "This Mac isn't available to you. / 你无权使用此 Mac。".into(),
+        "expired" | "untrusted" | "unknown" => "Verify this computer with a new code (Desk home screen). / 请在 Desk 首页重新验证。".into(),
+        "revoked" | "lockdown" => "This computer was removed from Desk. / 此电脑已被移出 Desk。".into(),
+        _ => format!("Desk: {} {}", e.error, e.message).trim().to_owned(),
+    }
+}
+
+/// One FFI entry point for the Flutter screens: `desk_call("hosts", "{}")` → JSON string.
+pub fn call_json(method: &str, args: &str) -> String {
+    let a: Value = serde_json::from_str(args).unwrap_or(Value::Null);
+    let s = |k: &str| a[k].as_str().unwrap_or("").to_owned();
+    let r: Result<Value, ApiErr> = match method {
+        "role" => Ok(json!({"ok": true, "role": super::role()})),
+        "status" => Ok(status()),
+        "enroll" => enroll(&s("invite"), &s("name")),
+        "enroll_status" => enroll_status(),
+        "verify_start" => verify_start(),
+        "verify_finish" => verify_finish(&s("code")),
+        "session" => ensure_session().map(|_| status()),
+        "hosts" => hosts(),
+        "notify" => notify(&s("host_id")),
+        "signout" => signout(),
+        "reset_local" => {
+            wipe();
+            Ok(json!({"ok": true}))
+        }
+        other => Err(ApiErr::local("unknown_method", other)),
+    };
+    match r {
+        Ok(mut v) => {
+            if v.is_object() && v.get("ok").is_none() {
+                v["ok"] = true.into();
+            }
+            v.to_string()
+        }
+        Err(e) => {
+            let mut v = e.to_json();
+            v["user_message"] = user_message(&e).into();
+            v.to_string()
+        }
+    }
+}
