@@ -1,0 +1,58 @@
+# Desk Gateway: the operator and host apps for macOS (Apple silicon).
+#
+# Repository variables (Settings → Secrets and variables → Actions → Variables):
+#   DESK_API_URL, DESK_K1_KEYS, DESK_RENDEZVOUS_SERVER, DESK_RS_PUB_KEY, optional DESK_RELAY_SERVER
+# These are public values (URLs and public keys), so variables rather than secrets.
+name: Desk macOS
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["desk-*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.role }}
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [operator, host]
+    env:
+      DESK_API_URL: ${{ vars.DESK_API_URL }}
+      DESK_K1_KEYS: ${{ vars.DESK_K1_KEYS }}
+      DESK_RENDEZVOUS_SERVER: ${{ vars.DESK_RENDEZVOUS_SERVER }}
+      DESK_RELAY_SERVER: ${{ vars.DESK_RELAY_SERVER }}
+      DESK_RS_PUB_KEY: ${{ vars.DESK_RS_PUB_KEY }}
+      DESK_TOOLCHAIN: ${{ github.workspace }}/../desk-toolchain
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          submodules: recursive
+
+      - name: Cache toolchain (Flutter, vcpkg)
+        uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c # v3
+        with:
+          path: |
+            ${{ github.workspace }}/../desk-toolchain
+            ~/.cargo/bin
+          key: desk-toolchain-${{ runner.os }}-${{ hashFiles('vcpkg.json', '.github/workflows/flutter-build.yml') }}
+
+      - name: Build
+        run: bash desk/build-macos.sh --role ${{ matrix.role }} --toolchain "$DESK_TOOLCHAIN"
+
+      - name: Zip the app
+        run: |
+          cd desk/dist/${{ matrix.role }}
+          ditto -c -k --keepParent RustDesk.app "../Desk-${{ matrix.role }}-macos-arm64.zip"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: desk-${{ matrix.role }}-macos-arm64
+          path: |
+            desk/dist/Desk-${{ matrix.role }}-macos-arm64.zip
+            desk/dist/Desk-Operator-*.dmg
+            desk/dist/${{ matrix.role }}/build-info.json

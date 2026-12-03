@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# Desk Gateway: build the operator or the host app on macOS from this (patched) tree.
+#
+#   desk/build-macos.sh --role operator|host [--toolchain DIR] [--out DIR] [--skip-deps]
+#
+# Required environment (compiled into the app; see src/desk/mod.rs):
+#   DESK_API_URL            https://desk-api.example.com   (or http://LAN-IP:8080 for the dev stack)
+#   DESK_K1_KEYS            kid:b64url,...                 (deskctl init prints it)
+#   DESK_RENDEZVOUS_SERVER  your hbbs host[:port]
+#   DESK_RS_PUB_KEY         hbbs/hbbr public key (id_ed25519.pub)
+# Optional:
+#   DESK_RELAY_SERVER       hbbr host[:port] (default: the rendezvous host)
+#   DESK_STATE_DIR          host only (default /Library/Application Support/Desk)
+#   DESK_SIGN_IDENTITY      codesign identity (your self-signed K9 certificate); unset = ad-hoc
+#
+# Mirrors the upstream macOS job in .github/workflows/flutter-build.yml (Flutter 3.44.9 on arm64,
+# 3.24.5 on x86_64, vcpkg at the pinned commit, flutter_rust_bridge 1.80.1, Rust 1.81).
+# Used by desk-gateway/mac/build-mac.sh and by .github/workflows/desk-macos.yml.
+set -euo pipefail
+
+ROLE=""
+SKIP_DEPS=0
+SRC="$(cd "$(dirname "$0")/.." && pwd)"
+TOOLCHAIN="${DESK_TOOLCHAIN:-$SRC/../desk-toolchain}"
+OUT="$SRC/desk/dist"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --role) ROLE="$2"; shift 2 ;;
+    --toolchain) TOOLCHAIN="$2"; shift 2 ;;
+    --out) OUT="$2"; shift 2 ;;
+    --skip-deps) SKIP_DEPS=1; shift ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+case "$ROLE" in operator|host) ;; *) echo "--role operator|host is required" >&2; exit 2 ;; esac
+[ "$(uname -s)" = Darwin ] || { echo "macOS only" >&2; exit 1; }
+for v in DESK_API_URL DESK_K1_KEYS DESK_RENDEZVOUS_SERVER DESK_RS_PUB_KEY; do
+  [ -n "${!v:-}" ] || { echo "missing $v (see the top of this script)" >&2; exit 1; }
+done
+
+ARCH="$(uname -m)"
+if [ "$ARCH" = arm64 ]; then
+  FLUTTER_VERSION="3.44.9"; TRIPLET="arm64-osx"; EXTRA_ARGS="--screencapturekit"; MIN_MACOS="12.3"
+else
+  FLUTTER_VERSION="3.24.5"; TRIPLET="x64-osx"; EXTRA_ARGS=""; MIN_MACOS=""
+fi
+MAC_RUST_VERSION="1.81"
+VCPKG_COMMIT_ID="$(sed -n 's/^ *VCPKG_COMMIT_ID: *"\([0-9a-f]*\)".*/\1/p' "$SRC/.github/workflows/flutter-build.yml" | head -1)"
+FRB_VERSION="1.80.1"
+CARGO_EXPAND_VERSION="1.0.95"
+mkdir -p "$TOOLCHAIN" "$OUT"
+TOOLCHAIN="$(cd "$TOOLCHAIN" && pwd)"
+log() { printf '\n== %s\n' "$*"; }
+
+# ---------------------------------------------------------------- toolchain (cached in $TOOLCHAIN)
+FLUTTER_DIR="$TOOLCHAIN/flutter-$FLUTTER_VERSION"
+export VCPKG_ROOT="$TOOLCHAIN/vcpkg"
+export PATH="$FLUTTER_DIR/bin:$HOME/.cargo/bin:$PATH"
+if [ "$SKIP_DEPS" = 0 ]; then
+  log "Homebrew packages"
+  command -v brew >/dev/null || { echo "Install Homebrew first: https://brew.sh" >&2; exit 1; }
+  brew list llvm >/dev/null 2>&1 || brew install llvm
+  for p in create-dmg pkg-config cocoapods gnu-sed; do
+    brew list "$p" >/dev/null 2>&1 || brew install "$p"
+  done
+  if [ "$ARCH" = x86_64 ] && ! nasm -v 2>/dev/null | grep -q "version 2\."; then
+    # aom needs NASM 2.x (Homebrew ships 3.x); same pinned zip as upstream CI.
+    curl -fsSLO https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip
+    echo "0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm-2.16.03-macosx.zip" | shasum -a 256 -c -
+    unzip -oq nasm-2.16.03-macosx.zip -d "$TOOLCHAIN" && rm nasm-2.16.03-macosx.zip
+    export PATH="$TOOLCHAIN/nasm-2.16.03:$PATH"
+  fi
+
+  log "Rust $MAC_RUST_VERSION"
+  command -v rustup >/dev/null || { echo "Install Rust first: https://rustup.rs" >&2; exit 1; }
+  rustup toolchain install "$MAC_RUST_VERSION" --profile minimal --component rustfmt
+  rustup toolchain install stable --profile minimal
+  if ! cargo expand --version 2>/dev/null | grep -q "$CARGO_EXPAND_VERSION"; then
+    cargo +stable install cargo-expand --version "$CARGO_EXPAND_VERSION" --locked
+  fi
+  if ! flutter_rust_bridge_codegen --version 2>/dev/null | grep -q "$FRB_VERSION"; then
+    cargo +stable install flutter_rust_bridge_codegen --version "$FRB_VERSION" --features uuid --locked
+  fi
+
+  log "Flutter $FLUTTER_VERSION"
+  if [ ! -x "$FLUTTER_DIR/bin/flutter" ]; then
+    git clone --depth 1 -b "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$FLUTTER_DIR"
+    (
+      cd "$FLUTTER_DIR"
+      if [ "$FLUTTER_VERSION" = 3.24.5 ]; then
+        git apply "$SRC/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+      fi
+      # https://github.com/flutter/flutter/issues/133533 (same workaround as upstream CI)
+      sed -i '' -e 's/_setFramesEnabledState(false);/\/\/_setFramesEnabledState(false);/g' packages/flutter/lib/src/scheduler/binding.dart
+    )
+  fi
+  flutter --disable-analytics >/dev/null 2>&1 || true
+  flutter config --no-analytics >/dev/null 2>&1 || true
+  [ "$FLUTTER_VERSION" = 3.44.9 ] && flutter config --no-enable-swift-package-manager >/dev/null
+  flutter precache --macos >/dev/null
+
+  log "vcpkg $VCPKG_COMMIT_ID"
+  if [ ! -d "$VCPKG_ROOT/.git" ]; then
+    git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+  fi
+  (cd "$VCPKG_ROOT" && git fetch -q origin && git checkout -q "$VCPKG_COMMIT_ID" && ./bootstrap-vcpkg.sh -disableMetrics >/dev/null)
+fi
+
+# ---------------------------------------------------------------- source preparation (once per tree)
+cd "$SRC"
+if [ "$FLUTTER_VERSION" = 3.44.9 ] && [ ! -f desk/.flutter344-patched ]; then
+  log "Flutter 3.44 source patches"
+  PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH" bash .github/patches/apply_flutter_3.44_source_patches.sh
+  touch desk/.flutter344-patched
+fi
+if [ -n "$MIN_MACOS" ] && [ ! -f desk/.min-macos-patched ]; then
+  log "Deployment target $MIN_MACOS (ScreenCaptureKit)"
+  sed -i '' -e "s/MACOSX_DEPLOYMENT_TARGET\=[0-9]*.[0-9]*/MACOSX_DEPLOYMENT_TARGET=${MIN_MACOS}/" build.py
+  sed -i '' -e "s/platform :osx, '.*'/platform :osx, '${MIN_MACOS}'/" flutter/macos/Podfile
+  sed -i '' -e "s/osx_minimum_system_version = \"[0-9]*.[0-9]*\"/osx_minimum_system_version = \"${MIN_MACOS}\"/" Cargo.toml
+  sed -i '' -e "s/MACOSX_DEPLOYMENT_TARGET = [0-9]*.[0-9]*;/MACOSX_DEPLOYMENT_TARGET = ${MIN_MACOS};/" flutter/macos/Runner.xcodeproj/project.pbxproj
+  touch desk/.min-macos-patched
+fi
+[ -n "$MIN_MACOS" ] && export MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS"
+
+log "Flutter packages"
+(cd flutter && flutter pub get --enforce-lockfile)
+
+if [ ! -f src/bridge_generated.rs ] || [ src/flutter_ffi.rs -nt src/bridge_generated.rs ]; then
+  log "Rust <-> Dart bridge"
+  flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart \
+    --c-output ./flutter/macos/Runner/bridge_generated.h --llvm-path "$(brew --prefix llvm)"
+fi
+
+log "vcpkg dependencies ($TRIPLET; the first run takes a while)"
+"$VCPKG_ROOT/vcpkg" install --triplet "$TRIPLET" --x-install-root="$VCPKG_ROOT/installed"
+
+# ---------------------------------------------------------------- build
+log "RustDesk $ROLE build"
+export DESK_ROLE="$ROLE"
+export RUSTUP_TOOLCHAIN="$MAC_RUST_VERSION"
+# option_env! values are part of rustc's dep-info: switching role rebuilds only the rustdesk crate.
+python3 ./build.py --flutter --hwcodec --unix-file-copy-paste $EXTRA_ARGS
+
+APP="flutter/build/macos/Build/Products/Release/RustDesk.app"
+[ -d "$APP" ] || { echo "build finished without $APP" >&2; exit 1; }
+DEST="$OUT/$ROLE"
+rm -rf "$DEST" && mkdir -p "$DEST"
+ditto "$APP" "$DEST/RustDesk.app"
+if [ -n "${DESK_SIGN_IDENTITY:-}" ]; then
+  log "codesign with $DESK_SIGN_IDENTITY"
+  codesign --force --deep --options runtime --timestamp=none \
+    --entitlements flutter/macos/Runner/Release.entitlements -s "$DESK_SIGN_IDENTITY" "$DEST/RustDesk.app"
+fi
+codesign -dv "$DEST/RustDesk.app" 2>&1 | grep -E "Identifier|Authority|Signature" || true
+VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+cat > "$DEST/build-info.json" <<EOF
+{"role": "$ROLE", "version": "$VERSION", "arch": "$ARCH", "flutter": "$FLUTTER_VERSION",
+ "api": "$DESK_API_URL", "rendezvous": "$DESK_RENDEZVOUS_SERVER", "commit": "$(git rev-parse --short HEAD)",
+ "built": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"}
+EOF
+if [ "$ROLE" = operator ]; then
+  log "operator .dmg"
+  rm -f "$OUT/Desk-Operator-$ARCH.dmg"
+  create-dmg --volname "Desk" --window-size 600 360 --icon-size 96 --icon "RustDesk.app" 160 170 \
+    --app-drop-link 440 170 --hide-extension "RustDesk.app" "$OUT/Desk-Operator-$ARCH.dmg" "$DEST/RustDesk.app" ||
+    hdiutil create -volname Desk -srcfolder "$DEST/RustDesk.app" -ov -format UDZO "$OUT/Desk-Operator-$ARCH.dmg"
+fi
+echo
+echo "Built: $DEST/RustDesk.app ($ROLE, $ARCH)"
