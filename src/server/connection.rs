@@ -392,6 +392,9 @@ pub struct Connection {
         hbb_common::tokio::sync::oneshot::Receiver<ResultType<Option<u32>>>,
     )>,
     control_permissions: Option<ControlPermissions>,
+    /// Desk Gateway: the verified ticket of this session (host build), and when it began.
+    desk: Option<desk_auth::Ticket>,
+    desk_started: Option<Instant>,
     last_test_delay: Option<Instant>,
     network_delay: u32,
     lock_after_session_end: bool,
@@ -609,6 +612,8 @@ impl Connection {
             #[cfg(windows)]
             privacy_preparation: None,
             control_permissions,
+            desk: None,
+            desk_started: None,
             last_test_delay: None,
             network_delay: 0,
             lock_after_session_end: false,
@@ -1199,6 +1204,13 @@ impl Connection {
                     }
                 }
                 _ = second_timer.tick() => {
+                    if let (Some(t), Some(started)) = (conn.desk.as_ref(), conn.desk_started) {
+                        if let Some(reason) = crate::desk::host::should_end(t, started.into_std()) {
+                            conn.send_close_reason_no_retry(&reason).await;
+                            conn.on_close(&reason, true).await;
+                            break;
+                        }
+                    }
                     #[cfg(windows)]
                     conn.portable_check();
                     #[cfg(windows)]
@@ -2279,6 +2291,10 @@ impl Connection {
                 );
             }
             let dir = if is_allowed_dir { &dir } else { "" };
+            // Desk Gateway: the file window always opens on the Shelf.
+            let desk_shelf = self.desk.as_ref().and_then(|_| crate::desk::host::allowed_roots().into_iter().next());
+            let desk_shelf = desk_shelf.map(|p| p.to_string_lossy().to_string());
+            let dir = desk_shelf.as_deref().unwrap_or(dir);
             if !wait_session_id_confirm {
                 self.read_dir(dir, show_hidden);
             } else {
@@ -2415,9 +2431,15 @@ impl Connection {
         self.clipboard && !self.disable_clipboard
     }
 
+    /// Desk Gateway: may the operator's clipboard be pasted into this Mac?
+    fn desk_clip_in(&self) -> bool {
+        self.desk.as_ref().map_or(true, |t| t.caps.clip_into_mac())
+    }
+
     #[inline]
     fn can_sub_clipboard_service(&self) -> bool {
         self.clipboard_enabled()
+            && self.desk.as_ref().map_or(true, |t| t.caps.clip_out_of_mac())
             && self.peer_keyboard_enabled()
             && crate::get_builtin_option(keys::OPTION_ONE_WAY_CLIPBOARD_REDIRECTION) != "Y"
     }
@@ -2433,7 +2455,9 @@ impl Connection {
 
     #[cfg(feature = "unix-file-copy-paste")]
     fn can_sub_file_clipboard_service(&self) -> bool {
-        self.clipboard_enabled()
+        // Desk Gateway: files move only through the Shelf (caps, size limit, transfer log).
+        self.desk.is_none()
+            && self.clipboard_enabled()
             && self.file_transfer_enabled()
             && crate::get_builtin_option(keys::OPTION_ONE_WAY_FILE_TRANSFER) != "Y"
     }
@@ -2987,6 +3011,37 @@ impl Connection {
             if !self.check_id_whitelist().await {
                 return false;
             }
+            // Desk Gateway (host build): only ticket logins; the ticket decides permissions.
+            let desk_grant = if crate::desk::is_host() {
+                let kind = crate::desk::host::kind_allowed;
+                let checked = crate::desk::host::verify_login(&lr, &self.hash.challenge).and_then(|t| {
+                    let ft = matches!(lr.union, Some(login_request::Union::FileTransfer(_)));
+                    let other = matches!(lr.union, Some(login_request::Union::PortForward(_)) | Some(login_request::Union::ViewCamera(_)) | Some(login_request::Union::Terminal(_)));
+                    kind(&t, ft, other).map(|_| t)
+                });
+                match checked {
+                    Ok(t) => {
+                        self.control_permissions = Some(crate::desk::host::control_permissions(&t));
+                        self.keyboard = Self::permission(keys::OPTION_ENABLE_KEYBOARD, &self.control_permissions);
+                        self.clipboard = Self::permission(keys::OPTION_ENABLE_CLIPBOARD, &self.control_permissions);
+                        self.audio = Self::permission(keys::OPTION_ENABLE_AUDIO, &self.control_permissions);
+                        self.file = Self::permission(keys::OPTION_ENABLE_FILE_TRANSFER, &self.control_permissions);
+                        self.restart = Self::permission(keys::OPTION_ENABLE_REMOTE_RESTART, &self.control_permissions);
+                        self.recording = Self::permission(keys::OPTION_ENABLE_RECORD_SESSION, &self.control_permissions);
+                        self.block_input = Self::permission(keys::OPTION_ENABLE_BLOCK_INPUT, &self.control_permissions);
+                        self.privacy_mode = Self::permission(keys::OPTION_ENABLE_PRIVACY_MODE, &self.control_permissions);
+                        Some(t)
+                    }
+                    Err(e) => {
+                        log::warn!("Desk: login refused from {}: {}", lr.my_id, e);
+                        self.send_login_error(&e).await;
+                        sleep(1.).await;
+                        return false;
+                    }
+                }
+            } else {
+                None
+            };
             match lr.union {
                 Some(login_request::Union::FileTransfer(ft)) => {
                     if !Self::permission(
@@ -3080,6 +3135,19 @@ impl Connection {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             if !should_use_terminal_os_login_scope(self.terminal, &lr.os_login.username) {
                 self.try_start_cm_ipc();
+            }
+
+            if let Some(t) = desk_grant {
+                self.require_2fa = None;
+                crate::desk::host::session_started(&t);
+                log::info!("Desk: session {} for {} ({:?}, {:?})", t.jti, t.sub, t.perm, t.mode);
+                self.desk = Some(t);
+                self.desk_started = Some(Instant::now());
+                if !self.send_logon_response_and_keep_alive().await {
+                    return false;
+                }
+                self.try_start_cm(lr.my_id.clone(), lr.my_name.clone(), self.authorized);
+                return true;
             }
 
             // https://github.com/rustdesk/rustdesk-server-pro/discussions/646
@@ -3474,7 +3542,7 @@ impl Connection {
                     self.update_auto_disconnect_timer();
                 }
                 Some(message::Union::Clipboard(cb)) => {
-                    if self.should_handle_text_clipboard_message() && self.clipboard_enabled() {
+                    if self.should_handle_text_clipboard_message() && self.clipboard_enabled() && self.desk_clip_in() {
                         #[cfg(not(any(target_os = "android", target_os = "ios")))]
                         update_clipboard(vec![cb], ClipboardSide::Host);
                         // ios as the controlled side is actually not supported for now.
@@ -3502,7 +3570,7 @@ impl Connection {
                     }
                 }
                 Some(message::Union::MultiClipboards(_mcb)) => {
-                    if self.should_handle_text_clipboard_message() && self.clipboard_enabled() {
+                    if self.should_handle_text_clipboard_message() && self.clipboard_enabled() && self.desk_clip_in() {
                         #[cfg(not(any(target_os = "android", target_os = "ios")))]
                         update_clipboard(_mcb.clipboards, ClipboardSide::Host);
                         #[cfg(target_os = "android")]
@@ -3510,7 +3578,7 @@ impl Connection {
                     }
                 }
                 #[cfg(any(target_os = "windows", feature = "unix-file-copy-paste"))]
-                Some(message::Union::Cliprdr(clip)) => {
+                Some(message::Union::Cliprdr(clip)) if self.desk.is_none() => {
                     if let Some(cliprdr::Union::Files(files)) = &clip.union {
                         self.post_file_audit(
                             FileAuditType::RemoteReceive,
@@ -3590,6 +3658,14 @@ impl Connection {
                     }
                 }
                 Some(message::Union::FileAction(fa)) => {
+                    if let Some(t) = self.desk.as_ref() {
+                        if let Err(e) = crate::desk::host::check_file_action(t, &fa) {
+                            let (id, file_num) = crate::desk::host::file_action_ids(&fa);
+                            log::warn!("Desk: refused file action: {e}");
+                            self.send(fs::new_error(id, e, file_num)).await;
+                            return true;
+                        }
+                    }
                     let mut handle_fa = self.file_transfer.is_some();
                     if !handle_fa {
                         if let Some(file_action::Union::Send(s)) = fa.union.as_ref() {
@@ -5453,6 +5529,9 @@ impl Connection {
             return;
         }
         self.closed = true;
+        if let Some(t) = self.desk.take() {
+            crate::desk::host::session_ended(&t.jti);
+        }
         #[cfg(windows)]
         self.privacy_preparation.take();
         // If voice A,B -> C, and A,B has voice call
