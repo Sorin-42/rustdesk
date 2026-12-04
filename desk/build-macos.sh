@@ -140,6 +140,28 @@ if [ -n "$MIN_MACOS" ] && [ ! -f desk/.min-macos-patched ]; then
   touch desk/.min-macos-patched
 fi
 [ -n "$MIN_MACOS" ] && export MACOSX_DEPLOYMENT_TARGET="$MIN_MACOS"
+# Xcode 27 only builds for macOS 12.0 and later, but several plugin pods (FMDB, url_launcher,
+# FlutterMacOS…) still ask for 10.13–10.15 and fail the build. Raise those in the Podfile's
+# post_install (applied on every `pod install`; safe to run again).
+if ! grep -q "Desk Gateway: pod deployment targets" flutter/macos/Podfile; then
+  log "Podfile: pod deployment targets >= 12.0 (Xcode 27)"
+  python3 - flutter/macos/Podfile <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+hook = "    flutter_additional_macos_build_settings(target)\n"
+add = hook + """    # Desk Gateway: pod deployment targets >= 12.0 (Xcode 27 builds nothing older)
+    target.build_configurations.each do |config|
+      dt = config.build_settings['MACOSX_DEPLOYMENT_TARGET']
+      if dt.nil? || Gem::Version.new(dt) < Gem::Version.new('12.0')
+        config.build_settings['MACOSX_DEPLOYMENT_TARGET'] = '12.0'
+      end
+    end
+"""
+assert s.count(hook) == 1, "Podfile: post_install hook line not found"
+open(p, "w").write(s.replace(hook, add))
+PY
+fi
 
 log "Flutter packages"
 (cd flutter && flutter pub get --enforce-lockfile)
