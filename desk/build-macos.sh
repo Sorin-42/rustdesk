@@ -15,8 +15,8 @@
 #                           used only until the mediator's first answer
 #   DESK_STATE_DIR          host only (default /Library/Application Support/Desk)
 #   DESK_SIGN_IDENTITY      codesign identity (your self-signed K9 certificate); unset = ad-hoc
-#   DESK_APP_NAME           the app's name, letters and digits only (default: Desk)
-#   DESK_BUNDLE_ID          its bundle identifier (default: com.deskgateway.desk); keep it stable,
+#   DESK_APP_NAME           the app's name, letters and digits only (default: EntroDesk)
+#   DESK_BUNDLE_ID          its bundle identifier (default: com.entrox.entrodesk); keep it stable,
 #                           macOS ties the Screen Recording grant to it
 #
 # Mirrors the upstream macOS job in .github/workflows/flutter-build.yml (Flutter 3.44.9 on arm64,
@@ -44,8 +44,8 @@ case "$ROLE" in operator|host) ;; *) echo "--role operator|host is required" >&2
 for v in DESK_K1_KEYS; do
   [ -n "${!v:-}" ] || { echo "missing $v (see the top of this script)" >&2; exit 1; }
 done
-export DESK_APP_NAME="${DESK_APP_NAME:-Desk}"
-export DESK_BUNDLE_ID="${DESK_BUNDLE_ID:-com.deskgateway.desk}"
+export DESK_APP_NAME="${DESK_APP_NAME:-EntroDesk}"
+export DESK_BUNDLE_ID="${DESK_BUNDLE_ID:-com.entrox.entrodesk}"
 [[ "$DESK_APP_NAME" =~ ^[A-Za-z][A-Za-z0-9]{0,30}$ ]] || {
   echo "DESK_APP_NAME must be letters and digits (it names launchd jobs and a URL scheme)" >&2; exit 1; }
 [[ "$DESK_BUNDLE_ID" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] || { echo "DESK_BUNDLE_ID like com.example.desk" >&2; exit 1; }
@@ -235,10 +235,10 @@ cat > "$DEST/build-info.json" <<EOF
 EOF
 if [ "$ROLE" = operator ]; then
   log "operator .dmg"
-  rm -f "$OUT/Desk-Operator-$ARCH.dmg"
+  rm -f "$OUT/$DESK_APP_NAME-Operator-$ARCH.dmg"
   create-dmg --volname "$DESK_APP_NAME" --window-size 600 360 --icon-size 96 --icon "$APPN" 160 170 \
-    --app-drop-link 440 170 --hide-extension "$APPN" "$OUT/Desk-Operator-$ARCH.dmg" "$DEST/$APPN" ||
-    hdiutil create -volname "$DESK_APP_NAME" -srcfolder "$DEST/$APPN" -ov -format UDZO "$OUT/Desk-Operator-$ARCH.dmg"
+    --app-drop-link 440 170 --hide-extension "$APPN" "$OUT/$DESK_APP_NAME-Operator-$ARCH.dmg" "$DEST/$APPN" ||
+    hdiutil create -volname "$DESK_APP_NAME" -srcfolder "$DEST/$APPN" -ov -format UDZO "$OUT/$DESK_APP_NAME-Operator-$ARCH.dmg"
 fi
 echo
 echo "Built: $DEST/$APPN ($ROLE, $ARCH)"

@@ -156,7 +156,7 @@ fn fetch_server(base: &str) -> Result<Value, ApiErr> {
     let sig = resp.headers().get("desk-resp-sig").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
     let bytes = resp.bytes().map_err(|e| ApiErr::local("network", &e.to_string()))?;
     if status != 200 || desk_auth::verify_response(&keys, &kid, status, &nonce, &bytes, &sig).is_err() {
-        return Err(ApiErr::local("not_desk", "that address doesn't answer as your Desk server"));
+        return Err(ApiErr::local("not_desk", "that address doesn't answer as your server"));
     }
     let body: Value = serde_json::from_slice(&bytes).map_err(|_| ApiErr::local("not_desk", "unreadable answer"))?;
     let rec = json!({"base": base, "nonce": nonce, "kid": kid, "sig": sig, "body": String::from_utf8_lossy(&bytes)});
@@ -177,7 +177,7 @@ pub fn saved_server() -> Option<Value> {
 pub fn set_server(url: &str) -> Result<Value, ApiErr> {
     let base = normalize_url(url);
     if base.is_empty() {
-        return Err(ApiErr::local("bad_url", "enter your Desk server address"));
+        return Err(ApiErr::local("bad_url", "enter your server address"));
     }
     let info = fetch_server(&base)?;
     // The mediator names its own canonical address; follow it if it differs (it's signed).
@@ -211,7 +211,7 @@ fn call(method: &str, path: &str, body: Option<&Value>, who: &str, bearer: Optio
     let keys = super::k1().ok_or_else(|| ApiErr::local("not_configured", "this build has no mediator keys"))?;
     let base = api_url();
     if base.is_empty() {
-        return Err(ApiErr::local("no_server", "enter your Desk server address"));
+        return Err(ApiErr::local("no_server", "enter your server address"));
     }
     let key = device_key().map_err(|e| ApiErr::local("key", &e))?;
     let raw = body.map(|b| serde_json::to_vec(b).unwrap()).unwrap_or_default();
@@ -232,7 +232,7 @@ fn call(method: &str, path: &str, body: Option<&Value>, who: &str, bearer: Optio
     let bytes = res.bytes().map_err(|e| ApiErr::local("network", &e.to_string()))?;
     if desk_auth::verify_response(&keys, &kid, status, &nonce, &bytes, &rsig).is_err() {
         // Captive portal, TLS-intercepting proxy or a tampered response (UI-08): refuse.
-        return Err(ApiErr::local("unsigned", "the server's answer wasn't signed by your Desk server; check your network"));
+        return Err(ApiErr::local("unsigned", "the server's answer wasn't signed by your server; check your network"));
     }
     let v: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     if (200..300).contains(&status) {
@@ -398,18 +398,19 @@ pub fn sign_login(ticket: &str, challenge: &str) -> Vec<u8> {
 }
 
 pub fn user_message(e: &ApiErr) -> String {
+    let app = super::APP_NAME;
     match e.error.as_str() {
         "busy" => format!("In use by {}. / {} 正在使用。", e.body["busy_by"].as_str().unwrap_or("someone"), e.body["busy_by"].as_str().unwrap_or("")),
         "offline" => "This Mac is offline. / 此 Mac 离线。".into(),
         "getting_ready" => "This Mac is getting ready for the next person; try again in a few seconds. / 正在准备中，请稍后重试。".into(),
         "needs_wipe" => "This Mac is being reassigned. / 此 Mac 正在重新分配。".into(),
         "not_holding" => "Open a screen session first; the Shelf works during your session. / 请先连接屏幕，Shelf 仅在会话中可用。".into(),
-        "no_server" | "bad_url" => "Enter your Desk server address. / 请输入 Desk 服务器地址。".into(),
-        "not_desk" => "That address doesn't answer as your Desk server. Check it and try again. / 该地址不是你的 Desk 服务器，请检查后重试。".into(),
+        "no_server" | "bad_url" => format!("Enter your {app} server address. / 请输入 {app} 服务器地址。"),
+        "not_desk" => format!("That address doesn't answer as your {app} server. Check it and try again. / 该地址不是你的 {app} 服务器，请检查后重试。"),
         "not_allowed" => "This Mac isn't available to you. / 你无权使用此 Mac。".into(),
-        "expired" | "untrusted" | "unknown" => "Verify this computer with a new code (Desk home screen). / 请在 Desk 首页重新验证。".into(),
-        "revoked" | "lockdown" => "This computer was removed from Desk. / 此电脑已被移出 Desk。".into(),
-        _ => format!("Desk: {} {}", e.error, e.message).trim().to_owned(),
+        "expired" | "untrusted" | "unknown" => format!("Verify this computer with a new code ({app} home screen). / 请在 {app} 首页重新验证。"),
+        "revoked" | "lockdown" => format!("This computer was removed from {app}. / 此电脑已被移出 {app}。"),
+        _ => format!("{app}: {} {}", e.error, e.message).trim().to_owned(),
     }
 }
 

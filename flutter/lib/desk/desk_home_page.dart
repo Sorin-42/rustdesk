@@ -20,6 +20,15 @@ enum _Phase { loading, unenrolled, pending, untrusted, trusted, revoked, error }
 
 const _mono = TextStyle(fontFamily: 'monospace', fontSize: 12, letterSpacing: 0.4);
 
+/// The app's own name (DESK_APP_NAME at build time, e.g. EntroDesk), for the texts below.
+String get _app {
+  try {
+    return bind.mainGetAppNameSync();
+  } catch (_) {
+    return 'EntroDesk';
+  }
+}
+
 class DeskHomePage extends StatefulWidget {
   const DeskHomePage({Key? key}) : super(key: key);
 
@@ -253,8 +262,8 @@ class _DeskHomePageState extends State<DeskHomePage>
         context: context,
         builder: (c) => AlertDialog(
               title: const Text('Sign out this computer? / 退出此电脑？'),
-              content: const Text(
-                  'You will need a new invite from the owner to use Desk here again.\n此电脑需要新的邀请码才能再次使用。'),
+              content: Text(
+                  'You will need a new invite from the owner to use $_app here again.\n此电脑需要新的邀请码才能再次使用 $_app。'),
               actions: [
                 TextButton(
                     onPressed: () => Navigator.pop(c, false),
@@ -380,9 +389,9 @@ class _DeskHomePageState extends State<DeskHomePage>
   Widget _enrollView() => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _title('Join Desk', '加入 Desk'),
-          const Text(
-              'Enter your Desk server and the invite code the owner sent you.\n输入 Desk 服务器地址和管理员发给你的邀请码。'),
+          _title('Join $_app', '加入 $_app'),
+          Text(
+              'Enter your $_app server and the invite code the owner sent you.\n输入 $_app 服务器地址和管理员发给你的邀请码。'),
           const SizedBox(height: 16),
           TextField(
             controller: _server,
@@ -483,7 +492,7 @@ class _DeskHomePageState extends State<DeskHomePage>
   Widget _revokedView() => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _title('Removed from Desk', '已被移出 Desk'),
+          _title('Removed from $_app', '已被移出 $_app'),
           const Text(
               'This computer can no longer open Macs. Ask the owner for a new invite.\n此电脑已无法使用，请向管理员索取新的邀请码。'),
           const SizedBox(height: 16),
@@ -497,7 +506,7 @@ class _DeskHomePageState extends State<DeskHomePage>
   Widget _errorView() => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _title('Can\'t reach Desk', '无法连接 Desk'),
+          _title('Can\'t reach $_app', '无法连接 $_app'),
           Text((_status['user_message'] ?? _status['error'] ?? '').toString()),
           const SizedBox(height: 16),
           _primary('Try again / 重试', () => _run(_refresh)),
@@ -518,7 +527,7 @@ class _DeskHomePageState extends State<DeskHomePage>
           child: Row(children: [
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text((op['name'] ?? 'Desk').toString(),
+                Text((op['name'] ?? _app).toString(),
                     style: Theme.of(context).textTheme.titleLarge),
                 Text('VERIFIED · $days DAYS LEFT / 剩余 $days 天', style: _mono),
               ]),

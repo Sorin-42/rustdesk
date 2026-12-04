@@ -34,7 +34,7 @@ fn host_config() -> Result<(HostConfig, Option<desk_auth::KeySet>), String> {
 /// Everything the Mac checks before a ticket login (R-MW-1, R-MW-8).
 pub fn verify_login(lr: &LoginRequest, challenge: &str) -> Result<Ticket, String> {
     if lr.desk_ticket.is_empty() {
-        return Err("This Mac only accepts sessions started from the Desk app. / 此 Mac 只接受从 Desk 应用发起的会话。".into());
+        return Err(format!("This Mac only accepts sessions started from the {0} app. / 此 Mac 只接受从 {0} 应用发起的会话。", super::APP_NAME));
     }
     let (cfg, cfg_keys) = host_config()?;
     // Compiled-in keys are the trust anchor; the agent's copy is only a fallback for dev builds.
