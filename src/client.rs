@@ -4673,7 +4673,7 @@ pub async fn handle_hash(
     // Desk Gateway: no password prompt; the ticket and device key log in.
     if crate::desk::is_operator() {
         if lc.read().unwrap().desk_ticket.is_empty() {
-            interface.msgbox("error", "Desk", "Start sessions from the Desk home screen.", "");
+            interface.msgbox("error", crate::desk::APP_NAME, &format!("Start sessions from the {} home screen.", crate::desk::APP_NAME), "");
             return false;
         }
         allow_err!(send_login(lc.clone(), "".to_owned(), "".to_owned(), Vec::new(), trust, peer).await);

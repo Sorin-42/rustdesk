@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Desk Gateway: build the operator or the host app on macOS from this (patched) tree.
 #
-#   desk/build-macos.sh --role operator|host [--toolchain DIR] [--out DIR] [--skip-deps]
+#   desk/build-macos.sh --role user|host [--toolchain DIR] [--out DIR] [--skip-deps]
+#
+# user: the app people install to open the Macs (DESK_ROLE=operator inside the code; "operator" is
+# still accepted here). host: the app on the Mac workers.
 #
 # Required environment (compiled into the app; see src/desk/mod.rs):
 #   DESK_K1_KEYS            kid:b64url,...  the mediator's public keys (deskctl init prints them).
@@ -39,7 +42,11 @@ while [ $# -gt 0 ]; do
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-case "$ROLE" in operator|host) ;; *) echo "--role operator|host is required" >&2; exit 2 ;; esac
+case "$ROLE" in
+  user|operator) ROLE=user; CODE_ROLE=operator ;;
+  host) CODE_ROLE=host ;;
+  *) echo "--role user|host is required" >&2; exit 2 ;;
+esac
 [ "$(uname -s)" = Darwin ] || { echo "macOS only" >&2; exit 1; }
 for v in DESK_K1_KEYS; do
   [ -n "${!v:-}" ] || { echo "missing $v (see the top of this script)" >&2; exit 1; }
@@ -210,7 +217,7 @@ log "vcpkg dependencies ($TRIPLET; the first run takes a while)"
 
 # ---------------------------------------------------------------- build
 log "$DESK_APP_NAME $ROLE build"
-export DESK_ROLE="$ROLE"
+export DESK_ROLE="$CODE_ROLE"
 export RUSTUP_TOOLCHAIN="$MAC_RUST_VERSION"
 # option_env! values are part of rustc's dep-info: switching role rebuilds only the rustdesk crate.
 python3 ./build.py --flutter --hwcodec --unix-file-copy-paste $EXTRA_ARGS
@@ -233,12 +240,13 @@ cat > "$DEST/build-info.json" <<EOF
  "api_prefill": "${DESK_API_URL:-}", "source": "${DESK_SOURCE_URL:-}", "commit": "$(git rev-parse --short HEAD)",
  "built": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"}
 EOF
-if [ "$ROLE" = operator ]; then
-  log "operator .dmg"
-  rm -f "$OUT/$DESK_APP_NAME-Operator-$ARCH.dmg"
+if [ "$ROLE" = user ]; then
+  DMG="$OUT/$DESK_APP_NAME-$VERSION-macos-$ARCH.dmg"
+  log "$(basename "$DMG")"
+  rm -f "$DMG"
   create-dmg --volname "$DESK_APP_NAME" --window-size 600 360 --icon-size 96 --icon "$APPN" 160 170 \
-    --app-drop-link 440 170 --hide-extension "$APPN" "$OUT/$DESK_APP_NAME-Operator-$ARCH.dmg" "$DEST/$APPN" ||
-    hdiutil create -volname "$DESK_APP_NAME" -srcfolder "$DEST/$APPN" -ov -format UDZO "$OUT/$DESK_APP_NAME-Operator-$ARCH.dmg"
+    --app-drop-link 440 170 --hide-extension "$APPN" "$DMG" "$DEST/$APPN" ||
+    hdiutil create -volname "$DESK_APP_NAME" -srcfolder "$DEST/$APPN" -ov -format UDZO "$DMG"
 fi
 echo
 echo "Built: $DEST/$APPN ($ROLE, $ARCH)"

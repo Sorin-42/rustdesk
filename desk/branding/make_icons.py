@@ -8,6 +8,9 @@ Writes:
   flutter/assets/icon.svg             the small icon inside the app (title bar, server page)
   res/mac-tray-dark-x2.png            the menu-bar icon (a template: only its shape counts)
   res/mac-tray-light-x2.png           the same, white
+  res/icon.ico                        Windows: the Rust binary and the self-extracting installer
+  flutter/windows/runner/resources/app_icon.ico   Windows: the app window and taskbar
+  res/tray-icon.ico                   Windows: the notification-area icon
   desk/branding/icon-1024.png         a preview
 
 Change the colours or shapes below and run it again; nothing else needs editing.
@@ -94,6 +97,10 @@ def main():
              sizes=[(16, 16), (32, 32), (64, 64), (128, 128), (256, 256), (512, 512), (1024, 1024)])
     draw_tray(60, INK).save(out("res", "mac-tray-dark-x2.png"))
     draw_tray(48, (255, 255, 255, 255)).save(out("res", "mac-tray-light-x2.png"))
+    ico = [(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)]
+    big.save(out("res", "icon.ico"), sizes=ico)
+    big.save(out("flutter", "windows", "runner", "resources", "app_icon.ico"), sizes=ico)
+    draw_icon(256).save(out("res", "tray-icon.ico"), sizes=[(16, 16), (20, 20), (24, 24), (32, 32), (48, 48), (64, 64)])
     w = lambda b: b[2] - b[0]
     h = lambda b: b[3] - b[1]
     svg = SVG.format(

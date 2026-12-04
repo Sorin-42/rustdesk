@@ -1980,7 +1980,7 @@ pub async fn io_loop<T: InvokeUiSession>(handler: Session<T>, round: u32) {
     let token = LocalConfig::get_option("access_token");
     let key = crate::get_key(false).await;
     if crate::desk::is_operator() && (handler.is_port_forward() || handler.is_terminal() || handler.is_view_camera()) {
-        handler.msgbox("error", "Desk", "Only screen sessions and the Shelf are available.", "");
+        handler.msgbox("error", crate::desk::APP_NAME, "Only screen sessions and the Shelf are available.", "");
         return;
     }
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -2094,11 +2094,11 @@ pub async fn io_loop<T: InvokeUiSession>(handler: Session<T>, round: u32) {
                 ticket
             }
             Ok(Err(msg)) => {
-                handler.msgbox("error", "Desk", &msg, "");
+                handler.msgbox("error", crate::desk::APP_NAME, &msg, "");
                 return;
             }
             Err(_) => {
-                handler.msgbox("error", "Desk", "Could not reach the Desk server.", "");
+                handler.msgbox("error", crate::desk::APP_NAME, &format!("Could not reach the {} server.", crate::desk::APP_NAME), "");
                 return;
             }
         }

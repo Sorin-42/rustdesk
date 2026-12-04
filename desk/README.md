@@ -16,7 +16,8 @@ This fork is not affiliated with or endorsed by the RustDesk project.
 | `src/desk/` | roles and locked settings (`mod.rs`), operator side (`operator.rs`), host checks (`host.rs`) |
 | `flutter/lib/desk/` | the operator's home screen |
 | `libs/desk-auth/` | tickets and signatures, shared with the mediator (vendored from desk-gateway) |
-| `desk/build-macos.sh` | macOS build of either role; `.github/workflows/desk-macos.yml` runs it on GitHub |
+| `desk/build-macos.sh` | macOS build of either app (`--role user` or `--role host`); `.github/workflows/desk-macos.yml` runs it on GitHub |
+| `.github/workflows/desk-windows.yml` | Windows build of the user app (upstream's Windows job, without the host-only drivers) |
 | `desk/branding/` | the icon (`make_icons.py` draws it) |
 
 Build settings: only `DESK_K1_KEYS` (the mediator's public keys) is required. The server address
@@ -26,3 +27,19 @@ domain-specific is built in. See the top of `desk/build-macos.sh` for the option
 **Source for users (AGPL-3.0 section 13):** set `DESK_SOURCE_URL` to where this branch is
 published; the app's home screen links to it. The mediator, host agent and the hbbs/hbbr patch live in
 the desk-gateway repository.
+
+## Downloads
+
+Every push to this branch builds on GitHub (Actions tab; the files are under each run's **Artifacts**,
+which needs a GitHub login):
+
+| File | What |
+| --- | --- |
+| `EntroDesk-<version>-macos-arm64.dmg` | the user app for Macs (Apple silicon) |
+| `EntroDesk-<version>-windows-x64.exe` | the user app for Windows: one file that unpacks and starts the app |
+| `EntroDesk-<version>-windows-x64.zip` | the same app as a plain folder |
+| `EntroDesk-Host-<version>-macos-arm64.zip` | the host app for the Mac workers (packaged into `EntroDesk-Host.pkg` by desk-gateway) |
+
+Push a tag named `desk-…` (for example `desk-v0.1.0`) to publish the same files as a GitHub release that
+anyone can download without a login. The apps aren't signed by Apple or Microsoft, so macOS asks to confirm
+the first start (right-click → Open) and Windows SmartScreen shows "More info → Run anyway".
