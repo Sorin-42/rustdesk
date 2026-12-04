@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'desk_api.dart';
 
@@ -36,6 +37,7 @@ class _DeskHomePageState extends State<DeskHomePage>
   String _sentTo = '';
   Timer? _poll;
 
+  final _server = TextEditingController();
   final _invite = TextEditingController();
   final _name = TextEditingController();
   final _code = TextEditingController();
@@ -53,6 +55,7 @@ class _DeskHomePageState extends State<DeskHomePage>
   @override
   void dispose() {
     _poll?.cancel();
+    _server.dispose();
     _invite.dispose();
     _name.dispose();
     _code.dispose();
@@ -98,6 +101,10 @@ class _DeskHomePageState extends State<DeskHomePage>
       _status = s.data;
     }
     if (_name.text.isEmpty) _name.text = (_status['device_name'] ?? '').toString();
+    if (_server.text.isEmpty) {
+      final api = (_status['api'] ?? '').toString();
+      _server.text = api.isNotEmpty ? api : (_status['api_built_in'] ?? '').toString();
+    }
     if (!mounted) return;
     setState(() => _phase = phase);
   }
@@ -151,6 +158,13 @@ class _DeskHomePageState extends State<DeskHomePage>
 
   // ---------------------------------------------------------------- actions
   Future<void> _enroll() => _run(() async {
+        // The server address is checked first: its answer must be signed with the Desk key.
+        final s = await DeskApi.setServer(_server.text.trim());
+        if (!s.ok) {
+          _error = s.message;
+          return;
+        }
+        _server.text = (s['api_url'] ?? _server.text).toString();
         final r = await DeskApi.enroll(_invite.text.trim(), _name.text.trim());
         if (!r.ok) {
           _error = r.message;
@@ -196,6 +210,43 @@ class _DeskHomePageState extends State<DeskHomePage>
           _error = r.message;
         }
       });
+
+  /// For a domain move the mediator didn't announce in time: the new address is accepted only if
+  /// it answers with the same Desk signature, so this computer stays enrolled.
+  Future<void> _changeServer() async {
+    final ctl = TextEditingController(text: (_status['api'] ?? '').toString());
+    final url = await showDialog<String>(
+        context: context,
+        builder: (c) => AlertDialog(
+              title: const Text('Server address / 服务器地址'),
+              content: TextField(
+                controller: ctl,
+                autofocus: true,
+                keyboardType: TextInputType.url,
+                decoration: const InputDecoration(hintText: 'desk-api.example.com'),
+                onSubmitted: (v) => Navigator.pop(c, v),
+              ),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(c),
+                    child: const Text('Cancel / 取消')),
+                TextButton(
+                    onPressed: () => Navigator.pop(c, ctl.text),
+                    child: const Text('Save / 保存')),
+              ],
+            ));
+    ctl.dispose();
+    if (url == null || url.trim().isEmpty) return;
+    await _run(() async {
+      final r = await DeskApi.setServer(url.trim());
+      if (!r.ok) {
+        _error = r.message;
+        return;
+      }
+      showToast('Server: ${r['api_url']} / 已更新');
+      await _refresh();
+    });
+  }
 
   Future<void> _signout() async {
     final yes = await showDialog<bool>(
@@ -251,7 +302,30 @@ class _DeskHomePageState extends State<DeskHomePage>
     }
     return Scaffold(
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      body: SafeArea(child: body),
+      body: SafeArea(
+          child: Column(children: [Expanded(child: body), _creditLine()])),
+    );
+  }
+
+  /// Credit to RustDesk, and where to get this app's source (AGPL-3.0 section 13).
+  Widget _creditLine() {
+    final src = (_status['source_url'] ?? '').toString();
+    final style = Theme.of(context).textTheme.bodySmall;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text('Based on RustDesk, free software under the AGPL-3.0. Thank you, RustDesk.',
+              style: style),
+          if (src.isNotEmpty)
+            TextButton(
+              onPressed: () => launchUrl(Uri.parse(src)),
+              child: const Text('Source code / 源代码'),
+            ),
+        ],
+      ),
     );
   }
 
@@ -308,8 +382,17 @@ class _DeskHomePageState extends State<DeskHomePage>
         children: [
           _title('Join Desk', '加入 Desk'),
           const Text(
-              'Enter the invite code the owner sent you.\n输入管理员发给你的邀请码。'),
+              'Enter your Desk server and the invite code the owner sent you.\n输入 Desk 服务器地址和管理员发给你的邀请码。'),
           const SizedBox(height: 16),
+          TextField(
+            controller: _server,
+            keyboardType: TextInputType.url,
+            decoration: const InputDecoration(
+                labelText: 'Server address / 服务器地址',
+                hintText: 'desk-api.example.com',
+                border: OutlineInputBorder()),
+          ),
+          const SizedBox(height: 12),
           TextField(
             controller: _invite,
             autofocus: true,
@@ -446,9 +529,11 @@ class _DeskHomePageState extends State<DeskHomePage>
                 icon: const Icon(Icons.refresh)),
             PopupMenuButton<String>(
               onSelected: (v) {
+                if (v == 'server') _changeServer();
                 if (v == 'signout') _signout();
               },
               itemBuilder: (_) => const [
+                PopupMenuItem(value: 'server', child: Text('Server address… / 服务器地址…')),
                 PopupMenuItem(value: 'signout', child: Text('Sign out this computer / 退出此电脑')),
               ],
             ),

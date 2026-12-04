@@ -4,12 +4,15 @@
 #   desk/build-macos.sh --role operator|host [--toolchain DIR] [--out DIR] [--skip-deps]
 #
 # Required environment (compiled into the app; see src/desk/mod.rs):
-#   DESK_API_URL            https://desk-api.example.com   (or http://LAN-IP:8080 for the dev stack)
-#   DESK_K1_KEYS            kid:b64url,...                 (deskctl init prints it)
-#   DESK_RENDEZVOUS_SERVER  your hbbs host[:port]
-#   DESK_RS_PUB_KEY         hbbs/hbbr public key (id_ed25519.pub)
+#   DESK_K1_KEYS            kid:b64url,...  the mediator's public keys (deskctl init prints them).
+#                           The only server detail built in: no domain names, so moving the
+#                           mediator needs no new build. People enter the server address in the app
+#                           (or the mediator announces a move); hbbs/hbbr come from its signed answer.
 # Optional:
-#   DESK_RELAY_SERVER       hbbr host[:port] (default: the rendezvous host)
+#   DESK_SOURCE_URL         where this build's source is published (AGPL-3.0); shown in the app
+#   DESK_API_URL            pre-fills the server address field (e.g. the dev stack)
+#   DESK_RENDEZVOUS_SERVER, DESK_RELAY_SERVER, DESK_RS_PUB_KEY
+#                           used only until the mediator's first answer
 #   DESK_STATE_DIR          host only (default /Library/Application Support/Desk)
 #   DESK_SIGN_IDENTITY      codesign identity (your self-signed K9 certificate); unset = ad-hoc
 #   DESK_APP_NAME           the app's name, letters and digits only (default: Desk)
@@ -38,7 +41,7 @@ while [ $# -gt 0 ]; do
 done
 case "$ROLE" in operator|host) ;; *) echo "--role operator|host is required" >&2; exit 2 ;; esac
 [ "$(uname -s)" = Darwin ] || { echo "macOS only" >&2; exit 1; }
-for v in DESK_API_URL DESK_K1_KEYS DESK_RENDEZVOUS_SERVER DESK_RS_PUB_KEY; do
+for v in DESK_K1_KEYS; do
   [ -n "${!v:-}" ] || { echo "missing $v (see the top of this script)" >&2; exit 1; }
 done
 export DESK_APP_NAME="${DESK_APP_NAME:-Desk}"
@@ -227,7 +230,7 @@ codesign -dv "$DEST/$APPN" 2>&1 | grep -E "Identifier|Authority|Signature" || tr
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 cat > "$DEST/build-info.json" <<EOF
 {"role": "$ROLE", "name": "$DESK_APP_NAME", "bundle_id": "$DESK_BUNDLE_ID", "version": "$VERSION", "arch": "$ARCH", "flutter": "$FLUTTER_VERSION",
- "api": "$DESK_API_URL", "rendezvous": "$DESK_RENDEZVOUS_SERVER", "commit": "$(git rev-parse --short HEAD)",
+ "api_prefill": "${DESK_API_URL:-}", "source": "${DESK_SOURCE_URL:-}", "commit": "$(git rev-parse --short HEAD)",
  "built": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"}
 EOF
 if [ "$ROLE" = operator ]; then

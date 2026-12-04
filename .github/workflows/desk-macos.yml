@@ -1,13 +1,16 @@
 # Desk Gateway: the operator and host apps for macOS (Apple silicon).
 #
 # Repository variables (Settings → Secrets and variables → Actions → Variables):
-#   DESK_API_URL, DESK_K1_KEYS, DESK_RENDEZVOUS_SERVER, DESK_RS_PUB_KEY, optional DESK_RELAY_SERVER
-# These are public values (URLs and public keys), so variables rather than secrets.
+#   DESK_K1_KEYS (required: the mediator's public keys, from `deskctl init` or <data>/k1.pub)
+#   optional: DESK_APP_NAME, DESK_BUNDLE_ID, DESK_SOURCE_URL, DESK_API_URL (pre-fills the address)
+# These are public values, so variables rather than secrets. The server address itself is entered
+# in the app, so a domain move needs no new build.
 name: Desk macOS
 
 on:
   workflow_dispatch:
   push:
+    branches: [desk-gateway]
     tags: ["desk-*"]
 
 permissions:
@@ -16,17 +19,17 @@ permissions:
 jobs:
   build:
     name: ${{ matrix.role }}
-    runs-on: macos-15
+    runs-on: macos-26   # same image as upstream's arm64 build
     strategy:
       fail-fast: false
       matrix:
         role: [operator, host]
     env:
-      DESK_API_URL: ${{ vars.DESK_API_URL }}
       DESK_K1_KEYS: ${{ vars.DESK_K1_KEYS }}
-      DESK_RENDEZVOUS_SERVER: ${{ vars.DESK_RENDEZVOUS_SERVER }}
-      DESK_RELAY_SERVER: ${{ vars.DESK_RELAY_SERVER }}
-      DESK_RS_PUB_KEY: ${{ vars.DESK_RS_PUB_KEY }}
+      DESK_API_URL: ${{ vars.DESK_API_URL }}
+      DESK_APP_NAME: ${{ vars.DESK_APP_NAME || 'Desk' }}
+      DESK_BUNDLE_ID: ${{ vars.DESK_BUNDLE_ID || 'com.deskgateway.desk' }}
+      DESK_SOURCE_URL: ${{ vars.DESK_SOURCE_URL || format('{0}/{1}/tree/{2}', github.server_url, github.repository, github.ref_name) }}
       DESK_TOOLCHAIN: ${{ github.workspace }}/../desk-toolchain
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -47,7 +50,7 @@ jobs:
       - name: Zip the app
         run: |
           cd desk/dist/${{ matrix.role }}
-          ditto -c -k --keepParent RustDesk.app "../Desk-${{ matrix.role }}-macos-arm64.zip"
+          ditto -c -k --keepParent "$DESK_APP_NAME.app" "../Desk-${{ matrix.role }}-macos-arm64.zip"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
