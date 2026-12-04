@@ -12,6 +12,9 @@
 #   DESK_RELAY_SERVER       hbbr host[:port] (default: the rendezvous host)
 #   DESK_STATE_DIR          host only (default /Library/Application Support/Desk)
 #   DESK_SIGN_IDENTITY      codesign identity (your self-signed K9 certificate); unset = ad-hoc
+#   DESK_APP_NAME           the app's name, letters and digits only (default: Desk)
+#   DESK_BUNDLE_ID          its bundle identifier (default: com.deskgateway.desk); keep it stable,
+#                           macOS ties the Screen Recording grant to it
 #
 # Mirrors the upstream macOS job in .github/workflows/flutter-build.yml (Flutter 3.44.9 on arm64,
 # 3.24.5 on x86_64, vcpkg at the pinned commit, flutter_rust_bridge 1.80.1, Rust 1.81).
@@ -38,6 +41,11 @@ case "$ROLE" in operator|host) ;; *) echo "--role operator|host is required" >&2
 for v in DESK_API_URL DESK_K1_KEYS DESK_RENDEZVOUS_SERVER DESK_RS_PUB_KEY; do
   [ -n "${!v:-}" ] || { echo "missing $v (see the top of this script)" >&2; exit 1; }
 done
+export DESK_APP_NAME="${DESK_APP_NAME:-Desk}"
+export DESK_BUNDLE_ID="${DESK_BUNDLE_ID:-com.deskgateway.desk}"
+[[ "$DESK_APP_NAME" =~ ^[A-Za-z][A-Za-z0-9]{0,30}$ ]] || {
+  echo "DESK_APP_NAME must be letters and digits (it names launchd jobs and a URL scheme)" >&2; exit 1; }
+[[ "$DESK_BUNDLE_ID" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] || { echo "DESK_BUNDLE_ID like com.example.desk" >&2; exit 1; }
 
 ARCH="$(uname -m)"
 if [ "$ARCH" = arm64 ]; then
@@ -163,6 +171,28 @@ open(p, "w").write(s.replace(hook, add))
 PY
 fi
 
+log "App identity: $DESK_APP_NAME ($DESK_BUNDLE_ID)"
+# The same name goes into the Rust side (option_env DESK_APP_NAME): config folder, launchd jobs.
+# Rewritten every build, so changing the name in desk-build.env is enough.
+python3 - "$DESK_APP_NAME" "$DESK_BUNDLE_ID" <<'PY'
+import re, sys
+name, bid = sys.argv[1], sys.argv[2]
+def sub(path, pattern, repl, min_count=1):
+    s = open(path).read()
+    t, n = re.subn(pattern, repl, s, flags=re.M)
+    assert n >= min_count, f"{path}: {pattern!r} not found"
+    if t != s:
+        open(path, "w").write(t)
+sub("flutter/macos/Runner/Configs/AppInfo.xcconfig", r"^PRODUCT_NAME = .*$", f"PRODUCT_NAME = {name}")
+sub("flutter/macos/Runner/Configs/AppInfo.xcconfig", r"^PRODUCT_BUNDLE_IDENTIFIER = .*$", f"PRODUCT_BUNDLE_IDENTIFIER = {bid}")
+sub("flutter/macos/Runner.xcodeproj/project.pbxproj", r"PRODUCT_BUNDLE_IDENTIFIER = [^;]*;", f"PRODUCT_BUNDLE_IDENTIFIER = {bid};", 3)
+# URL scheme = the lower-case app name, as Rust's get_uri_prefix() expects
+sub("flutter/macos/Runner/Info.plist", r"(<key>CFBundleURLName</key>\s*<string>)[^<]*(</string>)", rf"\g<1>{bid}\g<2>")
+sub("flutter/macos/Runner/Info.plist", r"(<key>CFBundleURLSchemes</key>\s*<array>\s*<string>)[^<]*(</string>)", rf"\g<1>{name.lower()}\g<2>")
+# build.py copies the `service` binary into the built .app
+sub("build.py", r"Release/[A-Za-z0-9]+\.app/Contents/MacOS/", f"Release/{name}.app/Contents/MacOS/")
+PY
+
 log "Flutter packages"
 (cd flutter && flutter pub get --enforce-lockfile)
 
@@ -176,35 +206,36 @@ log "vcpkg dependencies ($TRIPLET; the first run takes a while)"
 "$VCPKG_ROOT/vcpkg" install --triplet "$TRIPLET" --x-install-root="$VCPKG_ROOT/installed"
 
 # ---------------------------------------------------------------- build
-log "RustDesk $ROLE build"
+log "$DESK_APP_NAME $ROLE build"
 export DESK_ROLE="$ROLE"
 export RUSTUP_TOOLCHAIN="$MAC_RUST_VERSION"
 # option_env! values are part of rustc's dep-info: switching role rebuilds only the rustdesk crate.
 python3 ./build.py --flutter --hwcodec --unix-file-copy-paste $EXTRA_ARGS
 
-APP="flutter/build/macos/Build/Products/Release/RustDesk.app"
+APPN="$DESK_APP_NAME.app"
+APP="flutter/build/macos/Build/Products/Release/$APPN"
 [ -d "$APP" ] || { echo "build finished without $APP" >&2; exit 1; }
 DEST="$OUT/$ROLE"
 rm -rf "$DEST" && mkdir -p "$DEST"
-ditto "$APP" "$DEST/RustDesk.app"
+ditto "$APP" "$DEST/$APPN"
 if [ -n "${DESK_SIGN_IDENTITY:-}" ]; then
   log "codesign with $DESK_SIGN_IDENTITY"
   codesign --force --deep --options runtime --timestamp=none \
-    --entitlements flutter/macos/Runner/Release.entitlements -s "$DESK_SIGN_IDENTITY" "$DEST/RustDesk.app"
+    --entitlements flutter/macos/Runner/Release.entitlements -s "$DESK_SIGN_IDENTITY" "$DEST/$APPN"
 fi
-codesign -dv "$DEST/RustDesk.app" 2>&1 | grep -E "Identifier|Authority|Signature" || true
+codesign -dv "$DEST/$APPN" 2>&1 | grep -E "Identifier|Authority|Signature" || true
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 cat > "$DEST/build-info.json" <<EOF
-{"role": "$ROLE", "version": "$VERSION", "arch": "$ARCH", "flutter": "$FLUTTER_VERSION",
+{"role": "$ROLE", "name": "$DESK_APP_NAME", "bundle_id": "$DESK_BUNDLE_ID", "version": "$VERSION", "arch": "$ARCH", "flutter": "$FLUTTER_VERSION",
  "api": "$DESK_API_URL", "rendezvous": "$DESK_RENDEZVOUS_SERVER", "commit": "$(git rev-parse --short HEAD)",
  "built": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"}
 EOF
 if [ "$ROLE" = operator ]; then
   log "operator .dmg"
   rm -f "$OUT/Desk-Operator-$ARCH.dmg"
-  create-dmg --volname "Desk" --window-size 600 360 --icon-size 96 --icon "RustDesk.app" 160 170 \
-    --app-drop-link 440 170 --hide-extension "RustDesk.app" "$OUT/Desk-Operator-$ARCH.dmg" "$DEST/RustDesk.app" ||
-    hdiutil create -volname Desk -srcfolder "$DEST/RustDesk.app" -ov -format UDZO "$OUT/Desk-Operator-$ARCH.dmg"
+  create-dmg --volname "$DESK_APP_NAME" --window-size 600 360 --icon-size 96 --icon "$APPN" 160 170 \
+    --app-drop-link 440 170 --hide-extension "$APPN" "$OUT/Desk-Operator-$ARCH.dmg" "$DEST/$APPN" ||
+    hdiutil create -volname "$DESK_APP_NAME" -srcfolder "$DEST/$APPN" -ov -format UDZO "$OUT/Desk-Operator-$ARCH.dmg"
 fi
 echo
-echo "Built: $DEST/RustDesk.app ($ROLE, $ARCH)"
+echo "Built: $DEST/$APPN ($ROLE, $ARCH)"

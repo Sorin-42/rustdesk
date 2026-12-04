@@ -11,6 +11,9 @@
 //! | `DESK_RENDEZVOUS_SERVER` | your hbbs, `host[:port]` (the VM's public name) |
 //! | `DESK_RELAY_SERVER` | your hbbr, `host[:port]`; default: the rendezvous host |
 //! | `DESK_RS_PUB_KEY` | hbbs/hbbr public key (`id_ed25519.pub` on the VM) |
+//! | `DESK_APP_NAME` | the app's name (letters and digits, no spaces); default `Desk`. It names the
+//! |  | `.app`, its config folder and its launchd jobs, so it must match the Xcode `PRODUCT_NAME`
+//! |  | that `desk/build-macos.sh` sets from the same variable. |
 
 #[cfg(test)]
 mod e2e;
@@ -26,6 +29,19 @@ pub const K1_KEYS: Option<&str> = option_env!("DESK_K1_KEYS");
 pub const RENDEZVOUS: Option<&str> = option_env!("DESK_RENDEZVOUS_SERVER");
 pub const RELAY: Option<&str> = option_env!("DESK_RELAY_SERVER");
 pub const RS_PUB_KEY: Option<&str> = option_env!("DESK_RS_PUB_KEY");
+pub const APP_NAME: &str = match option_env!("DESK_APP_NAME") {
+    Some(n) => n,
+    None => "Desk",
+};
+
+/// The fork's own name instead of "RustDesk" (config folder, launchd jobs, window titles).
+/// Called first thing in `load_custom_client`, which every entry point runs before it reads the
+/// config, so all processes of one install agree on the name. Stock builds are untouched.
+pub fn set_app_name() {
+    if enabled() && !APP_NAME.is_empty() {
+        *config::APP_NAME.write().unwrap() = APP_NAME.to_owned();
+    }
+}
 
 pub fn role() -> &'static str {
     match ROLE {
