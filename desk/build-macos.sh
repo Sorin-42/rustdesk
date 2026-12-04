@@ -228,11 +228,14 @@ APP="flutter/build/macos/Build/Products/Release/$APPN"
 DEST="$OUT/$ROLE"
 rm -rf "$DEST" && mkdir -p "$DEST"
 ditto "$APP" "$DEST/$APPN"
-if [ -n "${DESK_SIGN_IDENTITY:-}" ]; then
-  log "codesign with $DESK_SIGN_IDENTITY"
-  codesign --force --deep --options runtime --timestamp=none \
-    --entitlements flutter/macos/Runner/Release.entitlements -s "$DESK_SIGN_IDENTITY" "$DEST/$APPN"
-fi
+# Always re-sign: build.py copies `service` into the bundle after Xcode signed it, which breaks
+# the seal, and an ad-hoc app with the hardened runtime can't load its ad-hoc frameworks unless
+# library validation is off (Release.entitlements). Unset DESK_SIGN_IDENTITY = ad-hoc ("-").
+SIGN_ID="${DESK_SIGN_IDENTITY:--}"
+log "codesign with ${DESK_SIGN_IDENTITY:-ad-hoc}"
+codesign --force --deep --options runtime --timestamp=none \
+  --entitlements flutter/macos/Runner/Release.entitlements -s "$SIGN_ID" "$DEST/$APPN"
+codesign --verify --deep --strict "$DEST/$APPN" || { echo "codesign: $DEST/$APPN doesn't verify" >&2; exit 1; }
 codesign -dv "$DEST/$APPN" 2>&1 | grep -E "Identifier|Authority|Signature" || true
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 cat > "$DEST/build-info.json" <<EOF
