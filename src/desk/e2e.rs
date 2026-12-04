@@ -53,7 +53,8 @@ fn operator_mediator_agent_host() {
     let bin = var("DESK_E2E_BIN");
     let vm = var("DESK_E2E_VM");
     let state = super::host::state_dir();
-    let api = super::operator::api_url();
+    // Nothing about the server is built in: the app is told the address, like a person would.
+    let api = std::env::var("DESK_E2E_API").expect("DESK_E2E_API");
     let port: u16 = api.rsplit(':').next().unwrap().trim_end_matches('/').parse().unwrap();
     let ctl = |args: &[&str]| -> Value {
         let out = Command::new(bin.join("deskctl")).arg("--data").arg(&vm).args(args).output().unwrap();
@@ -62,8 +63,28 @@ fn operator_mediator_agent_host() {
     };
 
     // ---- the mediator (console notifier = the Telegram placeholder)
-    let _api = KillOnDrop(Command::new(bin.join("desk-api")).arg("--data").arg(&vm).env("DESK_LISTEN", format!("127.0.0.1:{port}")).spawn().unwrap());
+    let _api = KillOnDrop(
+        Command::new(bin.join("desk-api"))
+            .arg("--data")
+            .arg(&vm)
+            .env("DESK_LISTEN", format!("127.0.0.1:{port}"))
+            .env("DESK_PUBLIC_URL", &api)
+            .env("DESK_RENDEZVOUS_SERVER", "rd.e2e.example")
+            .spawn()
+            .unwrap(),
+    );
     wait_for("desk-api", 15, || std::net::TcpStream::connect(("127.0.0.1", port)).is_ok());
+
+    // ---- the server address, entered at run time; the answer must carry K1's signature
+    hbb_common::config::LocalConfig::set_option("desk-api-url".into(), String::new());
+    let bad = app("set_server", json!({"url": "http://127.0.0.1:9"}));
+    assert_eq!(bad["ok"], false, "nothing listening there: {bad}");
+    let r = app("set_server", json!({"url": format!("{api}/")}));
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["api_url"], api.as_str());
+    assert_eq!(super::operator::api_url(), api);
+    assert_eq!(hbb_common::config::Config::get_option("custom-rendezvous-server"), "rd.e2e.example", "hbbs from the signed answer");
+    assert!(super::operator::saved_server().is_some(), "kept with its signature");
 
     // ---- operator: invite → enroll (UI-01) → owner approves → code (UI-03) → trusted
     app("reset_local", json!({}));

@@ -6,6 +6,7 @@
 
 use super::API_URL;
 use hbb_common::config::Config;
+use hbb_common::log;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -50,6 +51,10 @@ fn key_path() -> PathBuf {
 }
 fn state_path() -> PathBuf {
     dir().join("desk_state.json")
+}
+/// The mediator's last signed `GET /v1/config` answer, kept with its signature.
+fn server_path() -> PathBuf {
+    dir().join("desk_server.json")
 }
 
 fn write_private(path: &PathBuf, data: &[u8]) -> Result<(), String> {
@@ -112,8 +117,93 @@ impl ApiErr {
     }
 }
 
+/// The mediator's address: what the person entered (or the mediator announced, signed), else the
+/// optional address built in with DESK_API_URL. Nothing else about the server is built in.
 pub(crate) fn api_url() -> String {
-    API_URL.map(str::to_owned).unwrap_or_else(|| hbb_common::config::LocalConfig::get_option("desk-api-url"))
+    let saved = hbb_common::config::LocalConfig::get_option("desk-api-url");
+    if !saved.is_empty() {
+        return saved;
+    }
+    API_URL.unwrap_or("").trim_end_matches('/').to_owned()
+}
+
+fn normalize_url(u: &str) -> String {
+    let u = u.trim().trim_end_matches('/');
+    if u.is_empty() || u.starts_with("https://") || u.starts_with("http://") {
+        u.to_owned()
+    } else {
+        format!("https://{u}")
+    }
+}
+
+/// `GET {base}/v1/config`: where hbbs/hbbr are, their key, the update feed, and the mediator's
+/// own canonical address. Accepted only with a valid K1 signature over our fresh nonce, so a
+/// mistyped or hostile address can't hand the app a fake server.
+fn fetch_server(base: &str) -> Result<Value, ApiErr> {
+    let keys = super::k1().ok_or_else(|| ApiErr::local("not_configured", "this build has no mediator keys"))?;
+    let nonce = desk_auth::b64u(&hbb_common::rand::random::<[u8; 18]>());
+    let http = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .map_err(|e| ApiErr::local("network", &e.to_string()))?;
+    let resp = http
+        .get(format!("{base}/v1/config"))
+        .header("desk-nonce", &nonce)
+        .send()
+        .map_err(|e| ApiErr::local("network", &e.to_string()))?;
+    let status = resp.status().as_u16();
+    let kid = resp.headers().get("desk-kid").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
+    let sig = resp.headers().get("desk-resp-sig").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
+    let bytes = resp.bytes().map_err(|e| ApiErr::local("network", &e.to_string()))?;
+    if status != 200 || desk_auth::verify_response(&keys, &kid, status, &nonce, &bytes, &sig).is_err() {
+        return Err(ApiErr::local("not_desk", "that address doesn't answer as your Desk server"));
+    }
+    let body: Value = serde_json::from_slice(&bytes).map_err(|_| ApiErr::local("not_desk", "unreadable answer"))?;
+    let rec = json!({"base": base, "nonce": nonce, "kid": kid, "sig": sig, "body": String::from_utf8_lossy(&bytes)});
+    let _ = write_private(&server_path(), rec.to_string().as_bytes());
+    Ok(body)
+}
+
+/// The saved signed answer, checked again (so an edited file is ignored).
+pub fn saved_server() -> Option<Value> {
+    let keys = super::k1()?;
+    let rec: Value = serde_json::from_slice(&std::fs::read(server_path()).ok()?).ok()?;
+    let body = rec["body"].as_str()?;
+    desk_auth::verify_response(&keys, rec["kid"].as_str()?, 200, rec["nonce"].as_str()?, body.as_bytes(), rec["sig"].as_str()?).ok()?;
+    serde_json::from_str(body).ok()
+}
+
+/// Use the mediator at `url` from now on (typed by the person, or after a domain move).
+pub fn set_server(url: &str) -> Result<Value, ApiErr> {
+    let base = normalize_url(url);
+    if base.is_empty() {
+        return Err(ApiErr::local("bad_url", "enter your Desk server address"));
+    }
+    let info = fetch_server(&base)?;
+    // The mediator names its own canonical address; follow it if it differs (it's signed).
+    let canonical = info["api_url"].as_str().map(normalize_url).filter(|u| !u.is_empty()).unwrap_or(base);
+    hbb_common::config::LocalConfig::set_option("desk-api-url".into(), canonical.clone());
+    super::apply_server(&info);
+    forget_session();
+    Ok(json!({"api_url": canonical, "server": info}))
+}
+
+/// After each new session: ask again, follow a move the mediator announces.
+fn refresh_server() {
+    let base = api_url();
+    if base.is_empty() {
+        return;
+    }
+    match fetch_server(&base) {
+        Ok(info) => {
+            if let Some(u) = info["api_url"].as_str().map(normalize_url).filter(|u| !u.is_empty() && *u != base) {
+                log::warn!("Desk: the mediator moved to {u}");
+                hbb_common::config::LocalConfig::set_option("desk-api-url".into(), u);
+            }
+            super::apply_server(&info);
+        }
+        Err(e) => log::warn!("Desk: server info: {}", e.message),
+    }
 }
 
 /// Signed request; every response must carry a valid K1 signature (R-UI-3).
@@ -121,7 +211,7 @@ fn call(method: &str, path: &str, body: Option<&Value>, who: &str, bearer: Optio
     let keys = super::k1().ok_or_else(|| ApiErr::local("not_configured", "this build has no mediator keys"))?;
     let base = api_url();
     if base.is_empty() {
-        return Err(ApiErr::local("not_configured", "this build has no API address"));
+        return Err(ApiErr::local("no_server", "enter your Desk server address"));
     }
     let key = device_key().map_err(|e| ApiErr::local("key", &e))?;
     let raw = body.map(|b| serde_json::to_vec(b).unwrap()).unwrap_or_default();
@@ -181,7 +271,7 @@ pub fn status() -> Value {
     let info = SESSION.lock().unwrap().as_ref().map(|s| s.info.clone()).unwrap_or(Value::Null);
     json!({"ok": true, "state": state, "device_id": st.device_id, "trusted_until": st.trusted_until,
            "days_left": ((st.trusted_until - now) / 86400).max(0), "link": st.link, "device_name": device_name(),
-           "hw_backed": false, "role": super::role(), "api": api_url(), "operator": info["operator"].clone(), "caps": info["caps"].clone(),
+           "hw_backed": false, "role": super::role(), "api": api_url(), "api_built_in": API_URL.unwrap_or(""), "source_url": super::SOURCE_URL, "operator": info["operator"].clone(), "caps": info["caps"].clone(),
            "min_version": info["min_version"].clone(), "version": crate::VERSION})
 }
 
@@ -247,6 +337,7 @@ pub fn ensure_session() -> Result<String, ApiErr> {
         Ok(v) => {
             let token = v["access_token"].as_str().unwrap_or("").to_owned();
             *SESSION.lock().unwrap() = Some(Session { token: token.clone(), expires: now + v["expires_in"].as_i64().unwrap_or(900), info: v });
+            refresh_server();
             Ok(token)
         }
         Err(e) => {
@@ -313,6 +404,8 @@ pub fn user_message(e: &ApiErr) -> String {
         "getting_ready" => "This Mac is getting ready for the next person; try again in a few seconds. / 正在准备中，请稍后重试。".into(),
         "needs_wipe" => "This Mac is being reassigned. / 此 Mac 正在重新分配。".into(),
         "not_holding" => "Open a screen session first; the Shelf works during your session. / 请先连接屏幕，Shelf 仅在会话中可用。".into(),
+        "no_server" | "bad_url" => "Enter your Desk server address. / 请输入 Desk 服务器地址。".into(),
+        "not_desk" => "That address doesn't answer as your Desk server. Check it and try again. / 该地址不是你的 Desk 服务器，请检查后重试。".into(),
         "not_allowed" => "This Mac isn't available to you. / 你无权使用此 Mac。".into(),
         "expired" | "untrusted" | "unknown" => "Verify this computer with a new code (Desk home screen). / 请在 Desk 首页重新验证。".into(),
         "revoked" | "lockdown" => "This computer was removed from Desk. / 此电脑已被移出 Desk。".into(),
@@ -328,6 +421,8 @@ pub fn call_json(method: &str, args: &str) -> String {
         "role" => Ok(json!({"ok": true, "role": super::role()})),
         "status" => Ok(status()),
         "enroll" => enroll(&s("invite"), &s("name")),
+        "server" => Ok(json!({"api_url": api_url(), "api_built_in": API_URL.unwrap_or(""), "server": saved_server()})),
+        "set_server" => set_server(&s("url")),
         "enroll_status" => enroll_status(),
         "verify_start" => verify_start(),
         "verify_finish" => verify_finish(&s("code")),

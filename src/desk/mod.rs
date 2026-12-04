@@ -11,6 +11,7 @@
 //! | `DESK_RENDEZVOUS_SERVER` | your hbbs, `host[:port]` (the VM's public name) |
 //! | `DESK_RELAY_SERVER` | your hbbr, `host[:port]`; default: the rendezvous host |
 //! | `DESK_RS_PUB_KEY` | hbbs/hbbr public key (`id_ed25519.pub` on the VM) |
+//! | `DESK_SOURCE_URL` | where this build's source is published (your fork's branch); shown in the app |
 //! | `DESK_APP_NAME` | the app's name (letters and digits, no spaces); default `Desk`. It names the
 //! |  | `.app`, its config folder and its launchd jobs, so it must match the Xcode `PRODUCT_NAME`
 //! |  | that `desk/build-macos.sh` sets from the same variable. |
@@ -29,6 +30,11 @@ pub const K1_KEYS: Option<&str> = option_env!("DESK_K1_KEYS");
 pub const RENDEZVOUS: Option<&str> = option_env!("DESK_RENDEZVOUS_SERVER");
 pub const RELAY: Option<&str> = option_env!("DESK_RELAY_SERVER");
 pub const RS_PUB_KEY: Option<&str> = option_env!("DESK_RS_PUB_KEY");
+/// Where people can get this app's exact source (AGPL-3.0 section 13); shown on the Desk screen.
+pub const SOURCE_URL: &str = match option_env!("DESK_SOURCE_URL") {
+    Some(u) => u,
+    None => "https://github.com/rustdesk/rustdesk",
+};
 pub const APP_NAME: &str = match option_env!("DESK_APP_NAME") {
     Some(n) => n,
     None => "Desk",
@@ -67,6 +73,23 @@ pub fn k1() -> Option<desk_auth::KeySet> {
 
 /// Lock the settings that are part of the trust chain or that the design turns off.
 /// Called from core_main right after the custom-client settings are loaded.
+/// hbbs/hbbr address and key from the mediator's signed answer (operator: `desk_server.json`;
+/// host: `host_config.json`, written by desk-agent from a signed heartbeat). Locked like the
+/// built-in values, so people can't point the app elsewhere.
+pub fn apply_server(info: &serde_json::Value) {
+    let s = |k: &str| info[k].as_str().unwrap_or("").trim().to_owned();
+    let (rs, relay, key) = (s("rendezvous"), s("relay"), s("rs_pub_key"));
+    let mut over = config::OVERWRITE_SETTINGS.write().unwrap();
+    if !rs.is_empty() {
+        let relay = if relay.is_empty() { rs.split(':').next().unwrap_or(&rs).to_owned() } else { relay };
+        over.insert(keys::OPTION_CUSTOM_RENDEZVOUS_SERVER.into(), rs);
+        over.insert(keys::OPTION_RELAY_SERVER.into(), relay);
+    }
+    if !key.is_empty() {
+        over.insert(keys::OPTION_KEY.into(), key);
+    }
+}
+
 pub fn init() {
     if !enabled() {
         return;
@@ -78,6 +101,8 @@ pub fn init() {
     let mut builtin = config::BUILTIN_SETTINGS.write().unwrap();
     let mut over = config::OVERWRITE_SETTINGS.write().unwrap();
     // Server address and keys are read-only: they're part of the trust chain (S7, R-UI-5).
+    // Normally they come from the mediator at run time (apply_server, below); the optional
+    // built-in values only fill in until the first signed answer.
     builtin.insert(keys::OPTION_HIDE_SERVER_SETTINGS.into(), "Y".into());
     if let Some(rs) = RENDEZVOUS.filter(|s| !s.is_empty()) {
         over.insert(keys::OPTION_CUSTOM_RENDEZVOUS_SERVER.into(), rs.into());
@@ -118,5 +143,18 @@ pub fn init() {
             over.insert(k.into(), v.into());
         }
     }
-    log::info!("Desk: {} build", role());
+    drop((hard, builtin, over));
+    // Where hbbs/hbbr are, from the last signed answer (see apply_server).
+    let server = if is_operator() {
+        operator::saved_server()
+    } else {
+        std::fs::read(host::state_dir().join("host_config.json"))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .map(|v| v["server"].clone())
+    };
+    if let Some(info) = server.filter(|v| v.is_object()) {
+        apply_server(&info);
+    }
+    log::info!("Desk: {} build ({})", role(), config::APP_NAME.read().unwrap());
 }
