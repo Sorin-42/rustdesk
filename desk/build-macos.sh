@@ -21,6 +21,10 @@
 #   DESK_APP_NAME           the app's name, letters and digits only (default: EntroDesk)
 #   DESK_BUNDLE_ID          its bundle identifier (default: com.entrox.entrodesk); keep it stable,
 #                           macOS ties the Screen Recording grant to it
+#   DESK_HOST_APP_NAME      the host app's name (default: DESK_APP_NAME + "Host", e.g. EntroDeskHost)
+#   DESK_HOST_BUNDLE_ID     the host app's bundle id (default: DESK_BUNDLE_ID + ".host")
+#                           The two apps never share a name or bundle id: macOS would mix them up
+#                           (Launchpad, "Open with", privacy grants) and they'd share a config folder.
 #
 # Mirrors the upstream macOS job in .github/workflows/flutter-build.yml (Flutter 3.44.9 on arm64,
 # 3.24.5 on x86_64, vcpkg at the pinned commit, flutter_rust_bridge 1.80.1, Rust 1.81).
@@ -53,6 +57,10 @@ for v in DESK_K1_KEYS; do
 done
 export DESK_APP_NAME="${DESK_APP_NAME:-EntroDesk}"
 export DESK_BUNDLE_ID="${DESK_BUNDLE_ID:-com.entrox.entrodesk}"
+if [ "$ROLE" = host ]; then
+  DESK_APP_NAME="${DESK_HOST_APP_NAME:-${DESK_APP_NAME}Host}"
+  DESK_BUNDLE_ID="${DESK_HOST_BUNDLE_ID:-${DESK_BUNDLE_ID}.host}"
+fi
 [[ "$DESK_APP_NAME" =~ ^[A-Za-z][A-Za-z0-9]{0,30}$ ]] || {
   echo "DESK_APP_NAME must be letters and digits (it names launchd jobs and a URL scheme)" >&2; exit 1; }
 [[ "$DESK_BUNDLE_ID" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]] || { echo "DESK_BUNDLE_ID like com.example.desk" >&2; exit 1; }
