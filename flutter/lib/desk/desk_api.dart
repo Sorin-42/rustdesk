@@ -31,6 +31,7 @@ class DeskApi {
   }
 
   static bool get isOperator => role == 'operator';
+  static bool get isHost => role == 'host';
 
   static Future<DeskResult> call(String method,
       [Map<String, dynamic> args = const {}]) async {
