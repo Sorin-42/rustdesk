@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_hbb/desk/desk_api.dart';
 import 'package:flutter_hbb/common/formatter/id_formatter.dart';
 import 'package:flutter_hbb/desktop/widgets/refresh_wrapper.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
@@ -2254,6 +2255,14 @@ setEnvTerminalAdmin() {
 
 // uri link handler
 bool handleUriLink({List<String>? cmdArgs, Uri? uri, String? uriString}) {
+  // Desk Gateway: an invite link (entrodesk://join?server=…&code=…) fills in the sign-up screen.
+  final deskUri = uri ??
+      Uri.tryParse(uriString ??
+          ((cmdArgs != null && cmdArgs.isNotEmpty) ? cmdArgs.first : ''));
+  if (deskUri != null && DeskApi.handleLink(deskUri)) {
+    windowOnTop(null);
+    return true;
+  }
   List<String>? args;
   if (cmdArgs != null && cmdArgs.isNotEmpty) {
     args = cmdArgs;

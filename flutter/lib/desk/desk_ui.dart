@@ -1,0 +1,502 @@
+// Desk Gateway: the EntroDesk look (colours, buttons, fields, logo) and the EN / 中文 switch shared by
+// the user app and the host app. One language at a time; the choice is kept in the local options
+// (`desk-lang`), default: the system language.
+
+import 'dart:io' show Platform;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_hbb/models/platform_model.dart';
+
+class DeskColors {
+  static const paper = Color(0xFFEDEAE3);
+  static const paperLight = Color(0xFFF6F4EF);
+  static const ink = Color(0xFF161514);
+  static const ink2 = Color(0xFF2A2826);
+  static const orange = Color(0xFFFF5A1F);
+  static const orangeSoft = Color(0xFFFF7A45);
+  static const orangeTint = Color(0xFFFFE8DD);
+  static const orangeLine = Color(0xFFF3C9B5);
+  static const border = Color(0xFFE2DED5);
+  static const field = Color(0xFFC9C4B9);
+  static const muted = Color(0xFF5E5A53);
+  static const mutedDark = Color(0xFFBDB8AD);
+  static const chip = Color(0xFFF1EEE7);
+  static const green = Color(0xFF1F9D55);
+  static const greenText = Color(0xFF1F7A3D);
+  static const greenBright = Color(0xFF3FCF7A);
+  static const amber = Color(0xFFD97706);
+  static const amberText = Color(0xFF8A4B06);
+  static const red = Color(0xFFB42318);
+}
+
+const deskMono = 'monospace';
+const deskMonoStyle = TextStyle(fontFamily: deskMono, fontSize: 12, letterSpacing: 0.3);
+
+/// The app's own name (DESK_APP_NAME at build time, e.g. EntroDesk).
+String get deskAppName {
+  try {
+    return bind.mainGetAppNameSync();
+  } catch (_) {
+    return 'EntroDesk';
+  }
+}
+
+// ------------------------------------------------------------------ language
+
+class DeskLang {
+  static const _key = 'desk-lang';
+  static final ValueNotifier<String> current = ValueNotifier(_initial());
+
+  static String _initial() {
+    try {
+      final saved = bind.mainGetLocalOption(key: _key);
+      if (saved == 'en' || saved == 'zh') return saved;
+    } catch (_) {}
+    try {
+      return Platform.localeName.toLowerCase().startsWith('zh') ? 'zh' : 'en';
+    } catch (_) {
+      return 'en';
+    }
+  }
+
+  static bool get zh => current.value == 'zh';
+
+  static void set(String lang) {
+    current.value = lang;
+    try {
+      bind.mainSetLocalOption(key: _key, value: lang);
+    } catch (_) {}
+  }
+}
+
+/// `tr('key')`, or with values: `tr('key', {'name': 'mac-01'})` replaces `{name}`.
+String tr(String key, [Map<String, Object?> args = const {}]) {
+  final t = (DeskLang.zh ? _zh[key] : null) ?? _en[key] ?? key;
+  var s = t.replaceAll('{app}', deskAppName);
+  args.forEach((k, v) => s = s.replaceAll('{$k}', '${v ?? ''}'));
+  return s;
+}
+
+const Map<String, String> _en = {
+  // sign-up
+  'hero': 'Your Mac in the cloud',
+  'credit': 'Based on RustDesk · AGPL-3.0 · thank you, RustDesk',
+  'source': 'Source',
+  'join': 'Join {app}',
+  'join_sub': 'Opened from an invite link? Everything below is already filled in.',
+  'server': 'Server address',
+  'server_hint': 'desk.example.com',
+  'server_from_admin': 'Your admin gives you this address.',
+  'key': 'Server public key',
+  'key_hint': 'med-2026-12:AbC…',
+  'key_help': 'From the person who invited you (k1.pub)',
+  'invite': 'Invite code',
+  'invite_hint': 'ABCD-EFGH, or paste your sign-up link',
+  'username': 'Choose a username',
+  'username_note': 'Codes sent to this address show on the Mac you use:',
+  'avail': '✓ available',
+  'taken': '✗ taken',
+  'checking': 'checking…',
+  'bad_username': 'letters, digits, . _ - (3-32)',
+  'create': 'Create my account',
+  'link_filled': 'Filled in from your invite link.',
+  // choose username (existing people)
+  'choose_title': 'Choose your username',
+  'choose_sub': 'Pick it once: it becomes your address for verification codes. It can\'t be changed later.',
+  'choose_save': 'Save username',
+  'later': 'Later',
+  // pending / verify / revoked / error
+  'pending_title': 'Waiting for approval',
+  'pending_sub': 'The owner has been asked to approve this computer. This page moves on by itself.',
+  'pending_tg': 'Link your Telegram so codes reach you:',
+  'copy': 'Copy',
+  'copied': 'Copied',
+  'verify_title': 'Verify this computer',
+  'verify_again': 'Verify again',
+  'verify_sub': 'We\'ll email you a one-time code.',
+  'verify_due': 'Your weekly check is due. We\'ll email you a one-time code.',
+  'code_title': 'Enter the code we sent',
+  'code_sub': 'Check your email: the code works for 5 minutes.',
+  'device_name': 'Computer name',
+  'device_help': 'How this computer shows up for your admin. You can change it.',
+  'key_from_link': 'Key from your invite',
+  'edit': 'Edit',
+  'verify_continue': 'Continue',
+  'send_code': 'Send code',
+  'code_sent': 'We sent a 6-digit code to {to}',
+  'code': 'Code',
+  'verify': 'Verify',
+  'resend': 'Send a new code',
+  'revoked_title': 'Removed from {app}',
+  'revoked_sub': 'This computer can no longer open Macs. Ask the owner for a new invite.',
+  'start_over': 'Start over',
+  'error_title': 'Can\'t reach {app}',
+  'retry': 'Try again',
+  // home
+  'macs': 'Macs',
+  'settings': 'Settings',
+  'addr_note': 'Codes to this address show on the Mac you\'re connected to.',
+  'no_username': 'No username yet',
+  'pick_now': 'Choose one',
+  'your_macs': 'Your Macs',
+  'n_available': '{n} available',
+  'ready': 'Ready',
+  'in_use': 'In use',
+  'in_use_by': 'In use by {who}',
+  'you_connected': 'You are connected · use Shelf to move files',
+  'getting_ready': 'Getting ready for the next person…',
+  'reassigned': 'Being reassigned',
+  'offline': 'Offline',
+  'connect': 'Connect',
+  'view': 'View',
+  'notify': 'Notify me when free',
+  'notify_ok': 'We\'ll tell you when {name} is free.',
+  'no_macs': 'No Macs yet. Ask the owner to share one.',
+  'dedicated': 'DEDICATED',
+  'shared': 'SHARED',
+  'refresh': 'Refresh',
+  'verified_days': 'Verified · {n} days left',
+  // settings
+  'account': 'Account',
+  'name': 'Name',
+  'address': 'Address',
+  'this_computer': 'This computer',
+  'server_addr': 'Server address…',
+  'signout': 'Sign out this computer',
+  'signout_q': 'Sign out this computer?',
+  'signout_body': 'You will need a new invite from the owner to use {app} here again.',
+  'cancel': 'Cancel',
+  'save': 'Save',
+  'server_saved': 'Server: {url}',
+  'language': 'Language',
+  'about': 'About',
+  'version': 'Version {v}',
+  'advanced': 'Advanced settings',
+  // host
+  'host_name': '{app} Host',
+  'online': 'Online · registered',
+  'not_registered': 'Not registered',
+  'server_down': 'Server unreachable',
+  'agent_down': 'The Desk agent on this Mac isn\'t answering yet',
+  'is_connected': '{name} is connected',
+  'since': 'since {t} · ends when they disconnect',
+  'your_codes': 'Your codes',
+  'copy_code': 'Copy code',
+  'full_email': 'Show full email',
+  'close': 'Close',
+  'no_codes': 'No codes yet. Mail sent to {addr} shows up here within seconds.',
+  'no_codes_plain': 'No codes yet.',
+  'not_verified': '⚠ sender not verified (SPF/DKIM)',
+  'this_mac': 'This Mac',
+  'mode': 'Mode',
+  'mode_shared': 'Shared',
+  'mode_dedicated': 'Dedicated',
+  'screen_rec': 'Screen recording',
+  'allowed': 'Allowed',
+  'not_allowed': 'Not allowed',
+  'unknown': 'Unknown',
+  'server_conn': 'Server',
+  'connected': 'Connected',
+  'not_connected': 'Not connected',
+  'host_note': 'Only the connected person\'s codes show here. When nobody is connected this screen shows the Mac\'s status only.',
+  'nobody': 'Nobody is connected',
+  'nobody_sub': 'Waiting for someone to connect from the {app} app.',
+  'just_now': 'just now',
+  'min_ago': '{n} min ago',
+  'h_ago': '{n} h ago',
+  'd_ago': '{n} d ago',
+  'open_msg_fail': 'Could not open this message',
+};
+
+const Map<String, String> _zh = {
+  'hero': '你的云端 Mac',
+  'credit': '基于 RustDesk · AGPL-3.0 · 感谢 RustDesk',
+  'source': '源代码',
+  'join': '加入 {app}',
+  'join_sub': '通过邀请链接打开？下面的内容已自动填好。',
+  'server': '服务器地址',
+  'key': '服务器公钥',
+  'key_help': '由邀请你的人提供（k1.pub）',
+  'invite': '邀请码',
+  'invite_hint': 'ABCD-EFGH，或粘贴注册链接',
+  'username': '设置用户名',
+  'username_note': '发到这个地址的验证码会显示在你使用的 Mac 上：',
+  'avail': '✓ 可用',
+  'taken': '✗ 已被占用',
+  'checking': '检查中…',
+  'bad_username': '字母、数字、. _ -（3-32 位）',
+  'create': '创建账号',
+  'link_filled': '已根据邀请链接填好。',
+  'choose_title': '设置你的用户名',
+  'choose_sub': '只需设置一次：它会成为你接收验证码的地址，之后不能修改。',
+  'choose_save': '保存用户名',
+  'later': '以后再说',
+  'pending_title': '等待管理员批准',
+  'pending_sub': '已通知管理员，批准后此页面会自动继续。',
+  'pending_tg': '绑定 Telegram 以接收验证码：',
+  'copy': '复制',
+  'copied': '已复制',
+  'verify_title': '验证此电脑',
+  'verify_again': '请重新验证',
+  'verify_sub': '我们会通过邮件发送一次性验证码。',
+  'verify_due': '每周需要验证一次，我们会通过邮件发送一次性验证码。',
+  'server_from_admin': '服务器地址由管理员提供。',
+  'code_title': '输入验证码',
+  'code_sub': '请查看邮件，验证码 5 分钟内有效。',
+  'device_name': '电脑名称',
+  'device_help': '管理员看到的这台电脑的名称，可以修改。',
+  'key_from_link': '公钥已从邀请链接获取',
+  'edit': '修改',
+  'verify_continue': '继续',
+  'send_code': '发送验证码',
+  'code_sent': '6 位验证码已发送到 {to}',
+  'code': '验证码',
+  'verify': '验证',
+  'resend': '重新发送',
+  'revoked_title': '已被移出 {app}',
+  'revoked_sub': '此电脑已无法使用，请向管理员索取新的邀请码。',
+  'start_over': '重新开始',
+  'error_title': '无法连接 {app}',
+  'retry': '重试',
+  'macs': '电脑',
+  'settings': '设置',
+  'addr_note': '发到这个地址的验证码会显示在你连接的 Mac 上。',
+  'no_username': '还没有用户名',
+  'pick_now': '去设置',
+  'your_macs': '我的 Mac',
+  'n_available': '{n} 台可用',
+  'ready': '空闲',
+  'in_use': '使用中',
+  'in_use_by': '{who} 正在使用',
+  'you_connected': '你正在使用 · 用 Shelf 传文件',
+  'getting_ready': '正在为下一位准备…',
+  'reassigned': '重新分配中',
+  'offline': '离线',
+  'connect': '连接',
+  'view': '观看',
+  'notify': '空闲时通知我',
+  'notify_ok': '{name} 空闲时会通知你。',
+  'no_macs': '暂无可用的 Mac，请联系管理员。',
+  'dedicated': '专属',
+  'shared': '共享',
+  'refresh': '刷新',
+  'verified_days': '已验证 · 剩余 {n} 天',
+  'account': '账号',
+  'name': '名字',
+  'address': '地址',
+  'this_computer': '本电脑',
+  'server_addr': '服务器地址…',
+  'signout': '退出此电脑',
+  'signout_q': '退出此电脑？',
+  'signout_body': '此电脑需要新的邀请码才能再次使用 {app}。',
+  'cancel': '取消',
+  'save': '保存',
+  'server_saved': '服务器：{url}',
+  'language': '语言',
+  'about': '关于',
+  'version': '版本 {v}',
+  'advanced': '高级设置',
+  'host_name': '{app} Host',
+  'online': '在线 · 已注册',
+  'not_registered': '未注册',
+  'server_down': '无法连接服务器',
+  'agent_down': '本机 Desk 代理暂无响应',
+  'is_connected': '{name} 正在使用',
+  'since': '{t} 开始 · 断开后结束',
+  'your_codes': '你的验证码',
+  'copy_code': '复制验证码',
+  'full_email': '查看完整邮件',
+  'close': '关闭',
+  'no_codes': '还没有验证码。发到 {addr} 的邮件几秒内会显示在这里。',
+  'no_codes_plain': '还没有验证码。',
+  'not_verified': '⚠ 发件人未验证（SPF/DKIM）',
+  'this_mac': '本机',
+  'mode': '模式',
+  'mode_shared': '共享',
+  'mode_dedicated': '专属',
+  'screen_rec': '屏幕录制',
+  'allowed': '已允许',
+  'not_allowed': '未允许',
+  'unknown': '未知',
+  'server_conn': '服务器',
+  'connected': '已连接',
+  'not_connected': '未连接',
+  'host_note': '这里只显示当前连接者的验证码。无人连接时只显示本机状态。',
+  'nobody': '当前无人连接',
+  'nobody_sub': '等待有人从 {app} 应用连接。',
+  'just_now': '刚刚',
+  'min_ago': '{n} 分钟前',
+  'h_ago': '{n} 小时前',
+  'd_ago': '{n} 天前',
+  'open_msg_fail': '无法打开此邮件',
+};
+
+String deskAgo(int ts, int now) {
+  final a = now - ts;
+  if (a < 60) return tr('just_now');
+  if (a < 3600) return tr('min_ago', {'n': a ~/ 60});
+  if (a < 86400) return tr('h_ago', {'n': a ~/ 3600});
+  return tr('d_ago', {'n': a ~/ 86400});
+}
+
+/// Rebuilds [builder] when the language changes.
+class DeskLangScope extends StatelessWidget {
+  final WidgetBuilder builder;
+  const DeskLangScope({Key? key, required this.builder}) : super(key: key);
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<String>(
+      valueListenable: DeskLang.current, builder: (c, _, __) => builder(c));
+}
+
+/// EN | 中文, top right of every Desk screen.
+class DeskLangSwitch extends StatelessWidget {
+  final bool onDark;
+  const DeskLangSwitch({Key? key, this.onDark = false}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    Widget seg(String code, String label) {
+      final on = DeskLang.current.value == code;
+      return Semantics(
+        button: true,
+        selected: on,
+        label: label,
+        child: InkWell(
+          onTap: () => DeskLang.set(code),
+          child: Container(
+            height: 30,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            alignment: Alignment.center,
+            // on the dark bar the chosen language is the light segment; on paper, the dark one
+            color: onDark ? (on ? DeskColors.paper : Colors.transparent) : (on ? DeskColors.ink : Colors.white),
+            child: Text(label,
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: onDark ? (on ? DeskColors.ink : DeskColors.mutedDark) : (on ? Colors.white : DeskColors.ink))),
+          ),
+        ),
+      );
+    }
+
+    return ValueListenableBuilder<String>(
+      valueListenable: DeskLang.current,
+      builder: (_, __, ___) => Container(
+        decoration: BoxDecoration(
+          border: Border.all(color: onDark ? const Color(0xFF4A4743) : DeskColors.field),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(7),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [seg('en', 'EN'), seg('zh', '中文')]),
+        ),
+      ),
+    );
+  }
+}
+
+// ------------------------------------------------------------------ pieces
+
+class DeskLogo extends StatelessWidget {
+  final double size;
+  const DeskLogo({Key? key, this.size = 36}) : super(key: key);
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(color: DeskColors.orange, borderRadius: BorderRadius.circular(size / 4)),
+        child: Icon(Icons.desktop_mac_outlined, size: size * 0.56, color: DeskColors.ink),
+      );
+}
+
+class DeskButton extends StatelessWidget {
+  final String label;
+  final VoidCallback? onPressed;
+  final bool busy;
+  final bool primary;
+  final bool onDark;
+  final double height;
+  final IconData? icon;
+  const DeskButton(this.label,
+      {Key? key, this.onPressed, this.busy = false, this.primary = true, this.onDark = false, this.height = 40, this.icon})
+      : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = primary ? DeskColors.ink : (onDark ? DeskColors.paper : DeskColors.ink);
+    final child = busy
+        ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: fg))
+        : Row(mainAxisSize: MainAxisSize.min, children: [
+            if (icon != null) ...[Icon(icon, size: 16, color: fg), const SizedBox(width: 6)],
+            Text(label, style: TextStyle(fontWeight: primary ? FontWeight.w700 : FontWeight.w500, fontSize: 14, color: fg)),
+          ]);
+    return SizedBox(
+      height: height,
+      child: TextButton(
+        onPressed: busy ? null : onPressed,
+        style: TextButton.styleFrom(
+          backgroundColor: primary ? DeskColors.orange : (onDark ? Colors.transparent : Colors.white),
+          disabledBackgroundColor: primary ? DeskColors.orange.withValues(alpha: 0.55) : null,
+          foregroundColor: fg,
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(9),
+            side: primary ? BorderSide.none : BorderSide(color: onDark ? const Color(0xFF4A4743) : DeskColors.field),
+          ),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+InputDecoration deskInput({String? hint, String? helper}) => InputDecoration(
+      hintText: hint,
+      helperText: helper,
+      helperMaxLines: 2,
+      isDense: true,
+      filled: true,
+      fillColor: Colors.white,
+      hintStyle: const TextStyle(color: Color(0xFF9C978C)),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: DeskColors.field)),
+      focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: DeskColors.orange, width: 2)),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+    );
+
+/// Label above a field, as in the mockups.
+class DeskLabeled extends StatelessWidget {
+  final String label;
+  final Widget child;
+  final Widget? below;
+  const DeskLabeled(this.label, this.child, {Key? key, this.below}) : super(key: key);
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(label, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: DeskColors.ink)),
+        const SizedBox(height: 6),
+        child,
+        if (below != null) ...[const SizedBox(height: 6), below!],
+      ]);
+}
+
+/// Light text theme for the paper backgrounds (the app may run in dark mode).
+ThemeData deskTheme(BuildContext context) {
+  final base = Theme.of(context);
+  return base.copyWith(
+    brightness: Brightness.light,
+    scaffoldBackgroundColor: DeskColors.paperLight,
+    colorScheme: base.colorScheme.copyWith(brightness: Brightness.light, primary: DeskColors.orange, onPrimary: DeskColors.ink, surface: Colors.white, onSurface: DeskColors.ink),
+    textTheme: base.textTheme.apply(bodyColor: DeskColors.ink, displayColor: DeskColors.ink),
+    textSelectionTheme: const TextSelectionThemeData(cursorColor: DeskColors.ink, selectionColor: Color(0x55FF5A1F)),
+    dividerColor: DeskColors.border,
+  );
+}
+
+class DeskStatusDot extends StatelessWidget {
+  final Color color;
+  final double size;
+  const DeskStatusDot(this.color, {Key? key, this.size = 10}) : super(key: key);
+  @override
+  Widget build(BuildContext context) =>
+      Container(width: size, height: size, decoration: BoxDecoration(color: color, shape: BoxShape.circle));
+}

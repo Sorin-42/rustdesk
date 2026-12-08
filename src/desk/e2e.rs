@@ -42,8 +42,12 @@ fn last_code(vm: &Path) -> String {
     text.lines()
         .rev()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .find(|v| v["kind"] == "code")
-        .and_then(|v| v["data"]["code"].as_str().map(str::to_owned))
+        .find(|v| v["kind"] == "code" || v["kind"] == "email")
+        .and_then(|v| match v["data"]["code"].as_str() {
+            Some(c) => Some(c.to_owned()),
+            // emailed codes (the default): "EntroDesk code: 123456 (5 min) / 验证码"
+            None => v["data"]["subject"].as_str()?.split(|c: char| !c.is_ascii_digit()).find(|w| w.len() == 6).map(str::to_owned),
+        })
         .expect("a code in the outbox")
 }
 
@@ -89,7 +93,7 @@ fn operator_mediator_agent_host() {
     // ---- operator: invite → enroll (UI-01) → owner approves → code (UI-03) → trusted
     app("reset_local", json!({}));
     assert_eq!(app("status", json!({}))["state"], "unenrolled");
-    let invite = ctl(&["invite", "alice"]);
+    let invite = ctl(&["invite", "alice", "--email=alice@example.com"]);
     let r = app("enroll", json!({"invite": invite["code"], "name": "e2e laptop"}));
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(app("status", json!({}))["state"], "pending");
@@ -109,7 +113,12 @@ fn operator_mediator_agent_host() {
     assert_eq!(app("hosts", json!({}))["hosts"], json!([]));
 
     // ---- a shared Mac: addhost → desk-agent enroll → agent running
-    let rid = hbb_common::config::Config::get_id();
+    let mut rid = hbb_common::config::Config::get_id();
+    if rid.len() < 6 {
+        // a fresh config where the MAC address can't be read gives "0": use a real-looking ID
+        rid = format!("{}", 100_000_000 + std::process::id() % 800_000_000);
+        hbb_common::config::Config::set_id(&rid);
+    }
     let add = ctl(&["addhost", "mac-01", "shared"]);
     let k1 = std::fs::read_to_string(vm.join("k1.pub")).unwrap();
     let out = Command::new(bin.join("desk-agent"))
@@ -117,7 +126,7 @@ fn operator_mediator_agent_host() {
         .args(["enroll", "--name", "mac-01", "--rustdesk-id", &rid, "--api", &api, "--k1", k1.trim(), "--code", add["code"].as_str().unwrap()])
         .output()
         .unwrap();
-    assert!(out.status.success(), "desk-agent enroll: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "desk-agent enroll ({rid:?}): {}", String::from_utf8_lossy(&out.stderr));
     // faster loops for the test
     let toml_path = state.join("agent.toml");
     let t = std::fs::read_to_string(&toml_path).unwrap();

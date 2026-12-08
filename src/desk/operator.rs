@@ -27,6 +27,11 @@ struct State {
     challenge_id: String,
     #[serde(default)]
     revoked: bool,
+    /// Chosen at sign-up (or later, once); the address is username@<mail domain>.
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
+    address: String,
 }
 
 struct Session {
@@ -58,6 +63,9 @@ fn server_path() -> PathBuf {
 }
 
 fn write_private(path: &PathBuf, data: &[u8]) -> Result<(), String> {
+    if let Some(d) = path.parent() {
+        let _ = std::fs::create_dir_all(d); // a fresh install may not have its config folder yet
+    }
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, data).map_err(|e| e.to_string())?;
     #[cfg(unix)]
@@ -303,26 +311,54 @@ pub fn status() -> Value {
         "trusted"
     };
     let info = SESSION.lock().unwrap().as_ref().map(|s| s.info.clone()).unwrap_or(Value::Null);
-    json!({"ok": true, "state": state, "device_id": st.device_id, "trusted_until": st.trusted_until,
+    let username = info["operator"]["username"].as_str().map(str::to_owned).unwrap_or(st.username.clone());
+    let address = info["operator"]["address"].as_str().map(str::to_owned).unwrap_or(st.address.clone());
+    let mail_domain = saved_server().and_then(|s| s["mail_domain"].as_str().map(str::to_owned)).unwrap_or_default();
+    json!({"ok": true, "state": state, "username": username, "address": address, "mail_domain": mail_domain, "device_name": device_name(), "device_id": st.device_id, "trusted_until": st.trusted_until,
            "days_left": ((st.trusted_until - now) / 86400).max(0), "link": st.link, "device_name": device_name(),
            "hw_backed": false, "role": super::role(), "api": api_url(), "api_built_in": API_URL.unwrap_or(""), "k1_built_in": super::k1_built_in().is_some(), "k1": key_text(), "source_url": super::SOURCE_URL, "operator": info["operator"].clone(), "caps": info["caps"].clone(),
            "min_version": info["min_version"].clone(), "version": crate::VERSION})
 }
 
-pub fn enroll(invite: &str, name: &str) -> Result<Value, ApiErr> {
+/// Join with an invite. `username` (sign-up): the server reserves it; depending on the owner's
+/// setting the device is usable at once (`status: approved`) or waits for approval (`pending`).
+pub fn enroll(invite: &str, name: &str, username: &str) -> Result<Value, ApiErr> {
     let _g = LOCK.lock().unwrap();
     let key = device_key().map_err(|e| ApiErr::local("key", &e))?;
     let name = if name.trim().is_empty() { device_name() } else { name.trim().to_owned() };
     let platform = hbb_common::whoami::platform().to_string().to_lowercase();
-    let body = json!({"invite": invite, "device_pub": key.public_b64(), "platform": platform, "name": name, "hw_backed": false});
+    let mut body = json!({"invite": invite, "device_pub": key.public_b64(), "platform": platform, "name": name, "hw_backed": false});
+    if !username.trim().is_empty() {
+        body["username"] = username.trim().to_lowercase().into();
+    }
     let v = call("POST", "/v1/enroll", Some(&body), "new", None)?;
     let st = State {
         device_id: v["device_id"].as_str().unwrap_or("").into(),
         enroll_id: v["enroll_id"].as_str().unwrap_or("").into(),
         link: v["link"].as_str().unwrap_or("").into(),
+        username: v["username"].as_str().unwrap_or("").into(),
+        address: v["address"].as_str().unwrap_or("").into(),
         ..Default::default()
     };
     save_state(&st).map_err(|e| ApiErr::local("storage", &e))?;
+    Ok(v)
+}
+
+/// Sign-up screen, as the person types: is this username free (needs the invite code)?
+pub fn username_check(invite: &str, username: &str) -> Result<Value, ApiErr> {
+    let key = device_key().map_err(|e| ApiErr::local("key", &e))?;
+    let body = json!({"invite": invite, "username": username.trim(), "device_pub": key.public_b64()});
+    call("POST", "/v1/username/check", Some(&body), "new", None)
+}
+
+/// People enrolled before usernames: choose one, once.
+pub fn set_username(username: &str) -> Result<Value, ApiErr> {
+    let mut st = load_state();
+    let v = call("POST", "/v1/username", Some(&json!({"username": username.trim().to_lowercase()})), &st.device_id, None)?;
+    st.username = v["username"].as_str().unwrap_or("").into();
+    st.address = v["address"].as_str().unwrap_or("").into();
+    save_state(&st).map_err(|e| ApiErr::local("storage", &e))?;
+    forget_session();
     Ok(v)
 }
 
@@ -338,6 +374,15 @@ pub fn enroll_status() -> Result<Value, ApiErr> {
 pub fn verify_start() -> Result<Value, ApiErr> {
     let mut st = load_state();
     let v = call("POST", "/v1/verify/start", Some(&json!({})), &st.device_id, None)?;
+    if let Some(dc) = v["dc"].as_str() {
+        // (servers before one-time codes for everyone could answer with the credential directly)
+        st.dc = dc.into();
+        st.trusted_until = v["trusted_until"].as_i64().unwrap_or(0);
+        st.challenge_id.clear();
+        save_state(&st).map_err(|e| ApiErr::local("storage", &e))?;
+        *SESSION.lock().unwrap() = None;
+        return Ok(json!({"ok": true, "verified": true, "trusted_until": st.trusted_until}));
+    }
     st.challenge_id = v["challenge_id"].as_str().unwrap_or("").into();
     save_state(&st).map_err(|e| ApiErr::local("storage", &e))?;
     Ok(v)
@@ -370,6 +415,12 @@ pub fn ensure_session() -> Result<String, ApiErr> {
     match call("POST", "/v1/session", Some(&json!({"dc": st.dc})), &st.device_id, None) {
         Ok(v) => {
             let token = v["access_token"].as_str().unwrap_or("").to_owned();
+            if let Some(until) = v["trusted_until"].as_i64() {
+                st.trusted_until = until; // renewed silently for people who verify without a code
+            }
+            st.username = v["operator"]["username"].as_str().unwrap_or("").into();
+            st.address = v["operator"]["address"].as_str().unwrap_or("").into();
+            let _ = save_state(&st);
             *SESSION.lock().unwrap() = Some(Session { token: token.clone(), expires: now + v["expires_in"].as_i64().unwrap_or(900), info: v });
             refresh_server();
             Ok(token)
@@ -445,6 +496,10 @@ pub fn user_message(e: &ApiErr) -> String {
         "not_configured" => format!("Enter your {app} server address and public key. / 请输入 {app} 服务器地址和公钥。"),
         "not_desk" => format!("That address doesn't answer as your {app} server, or the public key doesn't match. Check both and try again. / 该地址不是你的 {app} 服务器，或公钥不匹配，请检查后重试。"),
         "not_allowed" => "This Mac isn't available to you. / 你无权使用此 Mac。".into(),
+        "bad_username" => "Usernames are 3-32 letters, digits, dots, dashes or underscores. / 用户名为 3-32 位字母、数字、点、短横线或下划线。".into(),
+        "username_taken" => "That username is taken; choose another. / 该用户名已被占用，请换一个。".into(),
+        "username_set" => format!("You already have the username {}. / 你已有用户名 {}。", e.body["current"].as_str().unwrap_or(""), e.body["current"].as_str().unwrap_or("")),
+        "bad_invite" => "That invite code is expired, used or mistyped. / 邀请码已过期、已使用或输入有误。".into(),
         "expired" | "untrusted" | "unknown" => format!("Verify this computer with a new code ({app} home screen). / 请在 {app} 首页重新验证。"),
         "revoked" | "lockdown" => format!("This computer was removed from {app}. / 此电脑已被移出 {app}。"),
         _ => format!("{app}: {} {}", e.error, e.message).trim().to_owned(),
@@ -458,7 +513,9 @@ pub fn call_json(method: &str, args: &str) -> String {
     let r: Result<Value, ApiErr> = match method {
         "role" => Ok(json!({"ok": true, "role": super::role()})),
         "status" => Ok(status()),
-        "enroll" => enroll(&s("invite"), &s("name")),
+        "enroll" => enroll(&s("invite"), &s("name"), &s("username")),
+        "username_check" => username_check(&s("invite"), &s("username")),
+        "set_username" => set_username(&s("username")),
         "server" => Ok(json!({"api_url": api_url(), "api_built_in": API_URL.unwrap_or(""), "k1_built_in": super::k1_built_in().is_some(), "k1": key_text(), "server": saved_server()})),
         "set_server" => set_server(&s("url"), &s("key")),
         "enroll_status" => enroll_status(),

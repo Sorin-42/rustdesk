@@ -5,7 +5,39 @@
 
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
+
+/// An invite link: `entrodesk://join?c=ABCD-EFGH&k=kid:b64` (the
+/// scheme is the app's name in lower case), or the same as an https link with a `/join` path.
+class DeskInviteLink {
+  final String server;
+  final String code;
+  final String key;
+  DeskInviteLink(this.server, this.code, [this.key = '']);
+
+  /// entrodesk://join?c=CODE&k=K1 (app link), https://<portal>/desk/join#c=CODE&k=K1[&r=…] (web sign-up
+  /// link), or the older entrodesk://join?server=…&code=…[&key=…]. The server address is not in new links:
+  /// the admin tells people; a key from a link only works with the server it belongs to (K1 check).
+  static DeskInviteLink? parse(String text) {
+    final t = text.trim();
+    if (!t.contains('://')) return null;
+    final uri = Uri.tryParse(t);
+    if (uri == null) return null;
+    final isJoin = uri.host == 'join' || uri.path.endsWith('/join') || uri.path == 'join';
+    if (!isJoin) return null;
+    final p = <String, String>{};
+    try {
+      p.addAll(uri.queryParameters);
+      if (uri.fragment.contains('=')) p.addAll(Uri.splitQueryString(uri.fragment));
+    } catch (_) {
+      return null;
+    }
+    final code = (p['c'] ?? p['code'] ?? '').trim();
+    if (code.isEmpty) return null;
+    return DeskInviteLink((p['server'] ?? '').trim(), code, (p['k'] ?? p['key'] ?? '').trim());
+  }
+}
 
 class DeskResult {
   final Map<String, dynamic> data;
@@ -21,6 +53,19 @@ class DeskResult {
 class DeskApi {
   static String? _role;
 
+  /// Set when the app is opened from an invite link (common.dart handleUriLink); the sign-up
+  /// screen fills in the server and invite code from it.
+  static final ValueNotifier<DeskInviteLink?> inviteLink = ValueNotifier(null);
+
+  /// For handleUriLink: true when [uri] was an invite link (consumed here).
+  static bool handleLink(Uri uri) {
+    if (!isOperator) return false;
+    final link = DeskInviteLink.parse(uri.toString());
+    if (link == null) return false;
+    inviteLink.value = link;
+    return true;
+  }
+
   /// "operator", "host" or "" for a stock build.
   static String get role {
     try {
@@ -33,8 +78,15 @@ class DeskApi {
   static bool get isOperator => role == 'operator';
   static bool get isHost => role == 'host';
 
+  /// Tests only: answer the app's calls without the Rust side (screens are rendered against this).
+  @visibleForTesting
+  static Future<Map<String, dynamic>> Function(String method, Map<String, dynamic> args)? fake;
+  @visibleForTesting
+  static set roleForTest(String r) => _role = r;
+
   static Future<DeskResult> call(String method,
       [Map<String, dynamic> args = const {}]) async {
+    if (fake != null) return DeskResult(await fake!(method, args));
     try {
       final raw = await bind.deskCall(method: method, args: jsonEncode(args));
       final v = jsonDecode(raw);
@@ -51,8 +103,14 @@ class DeskApi {
   /// [key]: the server's public key (`kid:b64url`), only for builds without one built in.
   static Future<DeskResult> setServer(String url, [String key = '']) =>
       call('set_server', {'url': url, 'key': key});
-  static Future<DeskResult> enroll(String invite, String name) =>
-      call('enroll', {'invite': invite, 'name': name});
+  static Future<DeskResult> enroll(String invite, String name, [String username = '']) =>
+      call('enroll', {'invite': invite, 'name': name, 'username': username});
+  /// Sign-up: is [username] free for the person [invite] is for?
+  static Future<DeskResult> usernameCheck(String invite, String username) =>
+      call('username_check', {'invite': invite, 'username': username});
+  /// People enrolled before usernames: choose one, once.
+  static Future<DeskResult> setUsername(String username) =>
+      call('set_username', {'username': username});
   static Future<DeskResult> enrollStatus() => call('enroll_status');
   static Future<DeskResult> verifyStart() => call('verify_start');
   static Future<DeskResult> verifyFinish(String code) =>
