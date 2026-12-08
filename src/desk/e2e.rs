@@ -102,6 +102,7 @@ fn operator_mediator_agent_host() {
     assert_eq!(app("enroll_status", json!({}))["status"], "approved");
     let s = app("verify_start", json!({}));
     assert_eq!(s["ok"], true, "{s}");
+    assert_eq!(app("status", json!({}))["state"], "untrusted", "a code was sent: the code step shows, not the wait");
     let bad = app("verify_finish", json!({"code": "000000"}));
     assert_eq!(bad["ok"], false, "a wrong code is refused");
     let code = last_code(&vm);

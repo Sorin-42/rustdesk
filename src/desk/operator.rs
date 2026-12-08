@@ -304,7 +304,7 @@ pub fn status() -> Value {
     } else if st.device_id.is_empty() {
         "unenrolled"
     } else if st.dc.is_empty() {
-        if st.trusted_until == 0 && !st.enroll_id.is_empty() { "pending" } else { "untrusted" }
+        if st.trusted_until == 0 && !st.enroll_id.is_empty() && st.challenge_id.is_empty() { "pending" } else { "untrusted" }
     } else if st.trusted_until <= now {
         "untrusted"
     } else {
