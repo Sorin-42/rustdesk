@@ -525,6 +525,9 @@ pub fn call_json(method: &str, args: &str) -> String {
         "hosts" => hosts(),
         "notify" => notify(&s("host_id")),
         "signout" => signout(),
+        "update_status" => Ok(super::update::status()),
+        "update_check" => Ok(super::update::check_now()),
+        "update_install" => super::update::install_now().map_err(|e| ApiErr::local("update", &e)),
         "reset_local" => {
             wipe();
             Ok(json!({"ok": true}))

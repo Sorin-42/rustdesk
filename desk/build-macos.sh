@@ -19,6 +19,8 @@
 #   DESK_RENDEZVOUS_SERVER, DESK_RELAY_SERVER, DESK_RS_PUB_KEY
 #                           used only until the mediator's first answer
 #   DESK_STATE_DIR          host only (default /Library/Application Support/Desk)
+#   DESK_UPDATE_PUBKEY      user app: the K8 minisign public key line; turns on the signed updater
+#   DESK_APP_BUILD          build stamp the updater compares (default: date -u +%Y%m%d%H%M)
 #   DESK_SIGN_IDENTITY      codesign identity (your self-signed K9 certificate); unset = ad-hoc
 #   DESK_APP_NAME           the app's name, letters and digits only (default: EntroDesk)
 #   DESK_BUNDLE_ID          its bundle identifier (default: com.entrox.entrodesk); keep it stable,
@@ -59,6 +61,9 @@ if [ -z "${DESK_K1_KEYS:-}" ]; then
   echo "note: no DESK_K1_KEYS; people will enter the server public key in the app" >&2
 fi
 export DESK_APP_NAME="${DESK_APP_NAME:-EntroDesk}"
+# The updater compares builds (every build reports the same version); option_env! in update.rs.
+export DESK_APP_BUILD="${DESK_APP_BUILD:-$(date -u +%Y%m%d%H%M)}"
+[[ "$DESK_APP_BUILD" =~ ^[1-9][0-9]*$ ]] || { echo "DESK_APP_BUILD must be a number" >&2; exit 1; }
 export DESK_BUNDLE_ID="${DESK_BUNDLE_ID:-com.entrox.entrodesk}"
 if [ "$ROLE" = host ]; then
   DESK_APP_NAME="${DESK_HOST_APP_NAME:-${DESK_APP_NAME}Host}"
@@ -239,6 +244,9 @@ APP="flutter/build/macos/Build/Products/Release/$APPN"
 DEST="$OUT/$ROLE"
 rm -rf "$DEST" && mkdir -p "$DEST"
 ditto "$APP" "$DEST/$APPN"
+# The build stamp in Info.plist: mac/sign-app-update.sh and the updater check it against the manifest.
+/usr/libexec/PlistBuddy -c "Delete :DeskBuild" "$DEST/$APPN/Contents/Info.plist" 2>/dev/null || true
+/usr/libexec/PlistBuddy -c "Add :DeskBuild string $DESK_APP_BUILD" "$DEST/$APPN/Contents/Info.plist"
 # Always re-sign: build.py copies `service` into the bundle after Xcode signed it, which breaks
 # the seal, and an ad-hoc app with the hardened runtime can't load its ad-hoc frameworks unless
 # library validation is off (Release.entitlements). Unset DESK_SIGN_IDENTITY = ad-hoc ("-").
@@ -250,7 +258,7 @@ codesign --verify --deep --strict "$DEST/$APPN" || { echo "codesign: $DEST/$APPN
 codesign -dv "$DEST/$APPN" 2>&1 | grep -E "Identifier|Authority|Signature" || true
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 cat > "$DEST/build-info.json" <<EOF
-{"role": "$ROLE", "name": "$DESK_APP_NAME", "bundle_id": "$DESK_BUNDLE_ID", "version": "$VERSION", "arch": "$ARCH", "flutter": "$FLUTTER_VERSION",
+{"role": "$ROLE", "name": "$DESK_APP_NAME", "bundle_id": "$DESK_BUNDLE_ID", "version": "$VERSION", "build": "$DESK_APP_BUILD", "updater": "$([ -n "${DESK_UPDATE_PUBKEY:-}" ] && echo on || echo off)", "arch": "$ARCH", "flutter": "$FLUTTER_VERSION",
  "api_prefill": "${DESK_API_URL:-}", "source": "${DESK_SOURCE_URL:-}", "commit": "$(git rev-parse --short HEAD)",
  "built": "$(date -u +%Y-%m-%dT%H:%M:%SZ)"}
 EOF

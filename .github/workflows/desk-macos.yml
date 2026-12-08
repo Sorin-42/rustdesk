@@ -39,6 +39,8 @@ jobs:
       DESK_HOST_BUNDLE_ID: ${{ vars.DESK_HOST_BUNDLE_ID }}
       DESK_SOURCE_URL: ${{ vars.DESK_SOURCE_URL || format('{0}/{1}/tree/{2}', github.server_url, github.repository, github.ref_name) }}
       DESK_TOOLCHAIN: ${{ github.workspace }}/../desk-toolchain
+      # the user app's signed updater (K8 public key line); unset → no updater
+      DESK_UPDATE_PUBKEY: ${{ vars.DESK_UPDATE_PUBKEY }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:

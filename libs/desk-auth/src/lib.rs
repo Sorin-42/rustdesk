@@ -15,6 +15,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 pub mod caps;
+pub mod update;
 pub use caps::{Caps, ClipDir, FileDir};
 
 /// Every failure. `Display` is safe for logs.

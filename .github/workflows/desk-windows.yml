@@ -43,11 +43,16 @@ jobs:
       DESK_API_URL: ${{ vars.DESK_API_URL }}
       DESK_APP_NAME: ${{ vars.DESK_APP_NAME || 'EntroDesk' }}
       DESK_SOURCE_URL: ${{ vars.DESK_SOURCE_URL || format('{0}/{1}/tree/{2}', github.server_url, github.repository, github.ref_name) }}
+      # the signed updater (src/desk/update.rs): the K8 public key line; unset → no updater
+      DESK_UPDATE_PUBKEY: ${{ vars.DESK_UPDATE_PUBKEY }}
     steps:
       - name: Check settings
         shell: bash
         run: |
           [ -n "$DESK_K1_KEYS" ] || echo "::notice::No DESK_K1_KEYS: people enter the server public key in the app"
+          [ -n "$DESK_UPDATE_PUBKEY" ] || echo "::notice::No DESK_UPDATE_PUBKEY: this build has no updater"
+          # The build stamp the updater compares; mac/sign-app-update.sh --build needs it.
+          echo "DESK_APP_BUILD=${{ vars.DESK_APP_BUILD }}" | sed "s/=$/=$(date -u +%Y%m%d%H%M)/" >> "$GITHUB_ENV"
           [[ "$DESK_APP_NAME" =~ ^[A-Za-z][A-Za-z0-9]{0,30}$ ]] || { echo "::error::DESK_APP_NAME: letters and digits only"; exit 1; }
 
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -178,6 +183,10 @@ jobs:
           mv ./target/release/rustdesk-portable-packer.exe "out/$DESK_APP_NAME-$VERSION-windows-x64.exe"
           # And the plain folder, for people who prefer to unzip it.
           7z a -tzip "out/$DESK_APP_NAME-$VERSION-windows-x64.zip" ./app/* > /dev/null
+          UPD="$([ -n "$DESK_UPDATE_PUBKEY" ] && echo on || echo off)"
+          echo "$DESK_APP_NAME $VERSION windows-x64 build $DESK_APP_BUILD (updater: $UPD)" > "out/$DESK_APP_NAME-$VERSION-windows-x64.build.txt"
+          { echo "### $DESK_APP_NAME $VERSION, build \`$DESK_APP_BUILD\` (updater: $UPD)"; echo;
+            echo "Sign it for the feed: \`mac/sign-app-update.sh --win $DESK_APP_NAME-$VERSION-windows-x64.exe --win-url URL --build $DESK_APP_BUILD\`"; } >> "$GITHUB_STEP_SUMMARY"
           ls -la out
 
       # The full log needs a GitHub login to read; its last lines also go into an annotation.
@@ -213,9 +222,12 @@ jobs:
         with:
           path: out
           merge-multiple: true
+      - name: Release notes (build stamps)
+        run: cat out/*.build.txt > notes.md
       - uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
         with:
           prerelease: true
+          body_path: notes.md
           files: |
             out/*.exe
             out/*.zip

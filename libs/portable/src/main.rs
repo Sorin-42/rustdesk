@@ -247,6 +247,8 @@ fn execute(path: PathBuf, args: Vec<String>, _ui: bool) {
     }
 
     cmd.env(APPNAME_RUNTIME_ENV_KEY, exe_name);
+    // Desk Gateway: the user app's updater (src/desk/update.rs) replaces this exe with the new one
+    cmd.env("DESK_LAUNCHER", &exe);
     if use_null_stdio() {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())

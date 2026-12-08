@@ -17,6 +17,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'desk_api.dart';
 import 'desk_ui.dart';
+import 'desk_update.dart';
 
 enum _Phase { loading, unenrolled, pending, untrusted, chooseName, trusted, revoked, error }
 
@@ -63,6 +64,7 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
   @override
   void initState() {
     super.initState();
+    DeskUpdate.start();
     DeskApi.inviteLink.addListener(_onLink);
     _refresh().then((_) => _onLink());
     _poll = Timer.periodic(const Duration(seconds: 10), (_) => _tick());
@@ -788,6 +790,7 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
               const DeskLangSwitch(),
             ]),
           ),
+          const DeskUpdateBanner(),
           Expanded(child: _tab == _Tab.macs ? _macsPanel() : _settingsPanel(op)),
         ]),
       ),

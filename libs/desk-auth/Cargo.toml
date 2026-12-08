@@ -13,5 +13,8 @@ sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rand_core = { version = "0.6", features = ["getrandom"] }
+# signed app updates (update.rs): the offline K8 minisign key
+minisign-verify = "0.2"
 
 [dev-dependencies]
+minisign = "0.7"

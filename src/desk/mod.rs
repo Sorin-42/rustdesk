@@ -13,6 +13,8 @@
 //! | `DESK_RELAY_SERVER` | your hbbr, `host[:port]`; default: the rendezvous host |
 //! | `DESK_RS_PUB_KEY` | hbbs/hbbr public key (`id_ed25519.pub` on the VM) |
 //! | `DESK_SOURCE_URL` | where this build's source is published (your fork's branch); shown in the app |
+//! | `DESK_UPDATE_PUBKEY` | user app: the K8 minisign public key line of the signed update feed (update.rs); unset → no updater |
+//! | `DESK_APP_BUILD` | user app: build stamp the updater compares (`date -u +%Y%m%d%H%M`); unset → no updater |
 //! | `DESK_APP_NAME` | the app's name (letters and digits, no spaces); default `EntroDesk`. It names the
 //! |  | `.app`, its config folder and its launchd jobs, so it must match the Xcode `PRODUCT_NAME`
 //! |  | that `desk/build-macos.sh` sets from the same variable. |
@@ -21,6 +23,7 @@
 mod e2e;
 pub mod host;
 pub mod operator;
+pub mod update;
 
 use base::config::keys;
 use hbb_common::{config, log};
