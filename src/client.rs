@@ -610,6 +610,11 @@ impl Client {
     /// Relay-only ICE can then gather nothing. WebSocket does not: it tunnels only the signaling
     /// and relay legs, so the offer keeps full ICE and direct is exactly what it is there for.
     fn should_create_webrtc_offerer(interface: &impl Interface) -> bool {
+        // Desk Gateway: our hbbs can't encrypt WebRTC signalling (no key exchange), so an offer
+        // would only cost a READ_TIMEOUT wait before falling back to a plain punch.
+        if crate::desk::is_operator() {
+            return false;
+        }
         if !crate::get_webrtc_enabled() {
             return false;
         }
@@ -859,7 +864,13 @@ impl Client {
         };
 
         let switch_code = interface.get_switch_code();
-        let legacy_secure = !key.is_empty() && (!token.is_empty() || !switch_code.is_empty());
+        // Desk Gateway: the mediator ticket rides in `token`, and our hbbs (the open-source one,
+        // with the ticket gate) never starts the key exchange this would wait for, so every
+        // connection timed out after READ_TIMEOUT ("Failed to secure tcp: deadline has elapsed").
+        // The ticket is single-use, short-lived and bound to one ID, and the Mac only accepts it
+        // with this device's signature over its login challenge, so it goes in the clear like
+        // the rest of the open-source rendezvous traffic.
+        let legacy_secure = !key.is_empty() && (!token.is_empty() || !switch_code.is_empty()) && !crate::desk::is_operator();
         let carries_offer = webrtc_offerer.as_ref().and_then(|g| g.stream()).is_some();
         // Counted from before the key exchange, so the exchange spends the UDP NAT test's own
         // wait rather than replacing it: the test runs beside both.
