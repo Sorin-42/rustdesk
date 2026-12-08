@@ -436,7 +436,7 @@ class DeskButton extends StatelessWidget {
         onPressed: busy ? null : onPressed,
         style: TextButton.styleFrom(
           backgroundColor: primary ? DeskColors.orange : (onDark ? Colors.transparent : Colors.white),
-          disabledBackgroundColor: primary ? DeskColors.orange.withValues(alpha: 0.55) : null,
+          disabledBackgroundColor: primary ? DeskColors.orange.withOpacity(0.55) : null,
           foregroundColor: fg,
           padding: const EdgeInsets.symmetric(horizontal: 18),
           shape: RoundedRectangleBorder(

@@ -21,6 +21,11 @@ class DeskUpdate {
     _timer = Timer.periodic(const Duration(seconds: 30), (_) => refresh());
   }
 
+  static void stop() {
+    _timer?.cancel();
+    _timer = null;
+  }
+
   static Future<void> refresh() async {
     final r = await DeskApi.call('update_status');
     if (r.ok) state.value = Map<String, dynamic>.from(r.data);

@@ -156,6 +156,8 @@ jobs:
           p = "libs/portable/Cargo.toml"
           s = open(p, encoding="utf-8").read()
           s = s.replace('description = "RustDesk Remote Desktop"', f'description = "{name}"')
+          s = s.replace('ProductName = "RustDesk"', f'ProductName = "{name}"')
+          s = s.replace('FileDescription = "RustDesk Remote Desktop"', f'FileDescription = "{name}"')
           open(p, "w", encoding="utf-8").write(s)
           PY
           git diff --stat

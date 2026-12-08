@@ -73,6 +73,7 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
 
   @override
   void dispose() {
+    DeskUpdate.stop();
     DeskApi.inviteLink.removeListener(_onLink);
     _poll?.cancel();
     _debounce?.cancel();
