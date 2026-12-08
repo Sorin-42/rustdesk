@@ -141,7 +141,7 @@ class DeskHost {
   final String rustdeskId;
   final String mode; // shared | dedicated
   final bool mine;
-  final String status; // ready | busy | offline | getting_ready | needs_wipe | enrolling
+  final String status; // ready | busy | offline | enrolling (anything else: shown as not available)
   final String? busyBy;
   final bool busyIsMe;
   final bool canView;

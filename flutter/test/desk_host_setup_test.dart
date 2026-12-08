@@ -170,9 +170,10 @@ void main() {
     test('arguments for desk-agent enroll', () {
       const r = DeskEnrollRequest(code: ' ABCD-2345 ', name: 'zhilin-s-mac-mini', rustdeskId: '412889307', opsUser: 'zhilin', api: 'https://desk.example.com/');
       expect(r.check(), isNull);
-      expect(r.args(), ['--code', 'ABCD-2345', '--rustdesk-id', '412889307', '--ops-user', 'zhilin', '--name', 'zhilin-s-mac-mini', '--api', 'https://desk.example.com', '--no-reset']);
-      const named = DeskEnrollRequest(code: 'ABCD2345', name: 'mac-07', rustdeskId: '412889307', opsUser: 'zhilin', k1: 'kid:abcdefgh', noReset: false);
-      expect(named.args(), containsAllInOrder(['--name', 'mac-07', '--k1', 'kid:abcdefgh', '--reset']));
+      expect(r.args(), ['--code', 'ABCD-2345', '--rustdesk-id', '412889307', '--ops-user', 'zhilin', '--name', 'zhilin-s-mac-mini', '--api', 'https://desk.example.com']);
+      expect(r.args(), isNot(contains('--no-reset')), reason: 'nothing is reset between people any more');
+      const named = DeskEnrollRequest(code: 'ABCD2345', name: 'mac-07', rustdeskId: '412889307', opsUser: 'zhilin', k1: 'kid:abcdefgh');
+      expect(named.args(), containsAllInOrder(['--name', 'mac-07', '--k1', 'kid:abcdefgh']));
       expect(const DeskEnrollRequest(code: 'AB', name: 'mac-01', rustdeskId: '412889307', opsUser: 'z').check(), 'err_code_format');
       expect(const DeskEnrollRequest(code: 'ABCD2345', rustdeskId: '412889307', opsUser: 'z').check(), 'err_name_format', reason: 'a name is always sent');
       expect(const DeskEnrollRequest(code: 'ABCD2345', name: 'Mac 07', rustdeskId: '412889307', opsUser: 'z').check(), 'err_name_format');
@@ -182,7 +183,7 @@ void main() {
       expect(() => deskOsascriptArgs(deskRestartScript(), 'x"; do shell script "id', []), throwsArgumentError);
       final a = deskOsascriptArgs(deskEnrollScript(), 'com.entrox.desk.agent', r.args());
       expect(a.where((x) => x == '-e').length, deskEnrollScript().trim().split('\n').length);
-      expect(a.sublist(a.length - 12), ['com.entrox.desk.agent', ...r.args()]);
+      expect(a.sublist(a.length - 11), ['com.entrox.desk.agent', ...r.args()]);
       expect(deskEnrollScript(), contains('with administrator privileges'));
       expect(deskRestartScript(), contains('with administrator privileges'));
     });
@@ -252,7 +253,7 @@ void main() {
       expect(find.text(tr('setup_title')), findsWidgets);
       expect(find.text('412889307'), findsOneWidget, reason: 'RustDesk ID filled in');
       expect(find.text('zhilin-s-mac-mini'), findsOneWidget, reason: "the computer's name, editable");
-      expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue, reason: 'no reset by default');
+      expect(find.byType(Checkbox), findsNothing, reason: 'no reset option: a Mac stays as it is between people');
       await _shot(tester, '${lang}_01_setup_empty');
       // paste the admin site's link into the code box: it is split up
       await tester.enterText(find.byKey(const ValueKey('desk-mac-code')), 'https://admin.example.com/desk/mac#c=WXYZ-2345');
@@ -263,7 +264,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('desk-register')));
       await _settle(tester, 1200);
       expect(mac.runs.single,
-          ['com.entrox.desk.agent', '--code', 'WXYZ-2345', '--rustdesk-id', '412889307', '--ops-user', 'zhilin', '--name', 'zhilin-s-mac-mini', '--api', 'https://desk.example.com', '--no-reset']);
+          ['com.entrox.desk.agent', '--code', 'WXYZ-2345', '--rustdesk-id', '412889307', '--ops-user', 'zhilin', '--name', 'zhilin-s-mac-mini', '--api', 'https://desk.example.com']);
       // the server kept the admin's name for this Mac: that one is shown
       expect(find.text(tr('done_sub', {'name': 'mac-07'})), findsOneWidget);
       expect(find.text(tr('mode_dedicated_to', {'who': 'zhilin'})), findsOneWidget);

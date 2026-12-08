@@ -95,9 +95,7 @@ class DeskEnrollRequest {
   final String opsUser;
   final String api; // empty: the one in agent.toml / built into desk-agent
   final String k1; // empty: the one built into desk-agent
-  final bool noReset;
-  const DeskEnrollRequest(
-      {required this.code, this.name = '', required this.rustdeskId, required this.opsUser, this.api = '', this.k1 = '', this.noReset = true});
+  const DeskEnrollRequest({required this.code, this.name = '', required this.rustdeskId, required this.opsUser, this.api = '', this.k1 = ''});
 
   /// The problem with this request in words (a `tr` key), or null.
   String? check() {
@@ -121,7 +119,6 @@ class DeskEnrollRequest {
         '--name', name,
         if (api.isNotEmpty) ...['--api', api.trim().replaceAll(RegExp(r'/+$'), '')],
         if (k1.isNotEmpty) ...['--k1', k1],
-        noReset ? '--no-reset' : '--reset',
       ];
 }
 
@@ -661,7 +658,6 @@ class _DeskHostSetupFormState extends State<DeskHostSetupForm> {
   String _key = '';
   String _rid = '';
   String _computer = '';
-  bool _noReset = true;
   bool _fromLink = false;
   bool _busy = false;
   String _error = '';
@@ -674,7 +670,6 @@ class _DeskHostSetupFormState extends State<DeskHostSetupForm> {
     final a = widget.agent;
     _server.text = a['api_url'] ?? '';
     _ops.text = (a['ops_user'] ?? '').isNotEmpty && a['ops_user'] != 'ops' ? a['ops_user']! : widget.system.consoleUser();
-    if (a['no_reset'] == 'false' && (a['host_id'] ?? '').isNotEmpty) _noReset = false;
     final l = widget.link;
     if (l != null) _apply(l);
     _code.addListener(_onCodeChanged);
@@ -726,7 +721,6 @@ class _DeskHostSetupFormState extends State<DeskHostSetupForm> {
       opsUser: _ops.text.trim(),
       api: _server.text.trim(),
       k1: _key,
-      noReset: _noReset,
     );
     final bad = req.check();
     if (bad != null) {
@@ -814,8 +808,6 @@ class _DeskHostSetupFormState extends State<DeskHostSetupForm> {
       ]),
       const SizedBox(height: 14),
       _readOnly(tr('mode'), _modeText(hc)),
-      const SizedBox(height: 12),
-      _readOnly(tr('between_sessions'), _noReset ? tr('kept_as_is') : tr('reset_on')),
       if (hc['agent_up'] != true) ...[
         const SizedBox(height: 12),
         Text(tr('restart_no_answer'), style: const TextStyle(fontSize: 13, color: DeskColors.amberText)),
@@ -897,19 +889,6 @@ class _DeskHostSetupFormState extends State<DeskHostSetupForm> {
               style: const TextStyle(fontFamily: deskMono, fontSize: 14),
               decoration: deskInput(helper: tr('ops_user_help')),
             ),
-          ),
-          const SizedBox(height: 10),
-          InkWell(
-            key: const ValueKey('desk-no-reset'),
-            onTap: () => setState(() => _noReset = !_noReset),
-            child: Row(children: [
-              Checkbox(value: _noReset, activeColor: DeskColors.orange, onChanged: (v) => setState(() => _noReset = v ?? true)),
-              Expanded(child: Text(tr('no_reset'), style: const TextStyle(fontSize: 14))),
-            ]),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(left: 48),
-            child: Text(_noReset ? tr('no_reset_on') : tr('no_reset_off'), style: const TextStyle(fontSize: 12, color: DeskColors.muted, height: 1.4)),
           ),
         ]),
         Wrap(spacing: 10, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [

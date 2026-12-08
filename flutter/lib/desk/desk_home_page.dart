@@ -915,21 +915,15 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
         rightColor = DeskColors.amberText;
         line = h.busyIsMe ? tr('you_connected') : tr('in_use_by', {'who': h.busyBy ?? '—'});
         break;
-      case 'getting_ready':
-        dot = const Color(0xFF7C8A99);
-        right = tr('getting_ready');
-        rightColor = DeskColors.muted;
-        line = '';
-        break;
-      case 'needs_wipe':
-        dot = const Color(0xFF7C8A99);
-        right = tr('reassigned');
-        rightColor = DeskColors.muted;
-        line = '';
-        break;
-      default:
+      case 'offline':
         dot = const Color(0xFFB9B4AA);
         right = tr('offline');
+        rightColor = DeskColors.muted;
+        line = '';
+        break;
+      default: // enrolling, or a state from a server newer/older than this app
+        dot = const Color(0xFFB9B4AA);
+        right = tr('unavailable');
         rightColor = DeskColors.muted;
         line = '';
     }
