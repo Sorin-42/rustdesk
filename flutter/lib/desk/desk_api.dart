@@ -8,6 +8,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 
+import 'desk_host_setup.dart';
+
 /// An invite link: `entrodesk://join?c=ABCD-EFGH&k=kid:b64` (the
 /// scheme is the app's name in lower case), or the same as an https link with a `/join` path.
 class DeskInviteLink {
@@ -59,6 +61,13 @@ class DeskApi {
 
   /// For handleUriLink: true when [uri] was an invite link (consumed here).
   static bool handleLink(Uri uri) {
+    if (isHost) {
+      // entrodesk-host://enroll?c=… (the admin site's "Open in EntroDesk Host"): the setup screen
+      final l = DeskHostLink.parse(uri.toString());
+      if (l == null) return false;
+      DeskHostLink.opened.value = l;
+      return true;
+    }
     if (!isOperator) return false;
     final link = DeskInviteLink.parse(uri.toString());
     if (link == null) return false;
@@ -98,6 +107,8 @@ class DeskApi {
   }
 
   static Future<DeskResult> status() => call('status');
+  /// This device's RustDesk ID (the host setup screen fills it in).
+  static Future<String> myId() => bind.mainGetMyId();
   /// The mediator's address (entered here, never built in) and its signed server info.
   static Future<DeskResult> server() => call('server');
   /// [key]: the server's public key (`kid:b64url`), only for builds without one built in.

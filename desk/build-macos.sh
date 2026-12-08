@@ -200,9 +200,9 @@ fi
 log "App identity: $DESK_APP_NAME ($DESK_BUNDLE_ID)"
 # The same name goes into the Rust side (option_env DESK_APP_NAME): config folder, launchd jobs.
 # Rewritten every build, so changing the name in desk-build.env is enough.
-python3 - "$DESK_APP_NAME" "$DESK_BUNDLE_ID" <<'PY'
+python3 - "$DESK_APP_NAME" "$DESK_BUNDLE_ID" "$ROLE" <<'PY'
 import re, sys
-name, bid = sys.argv[1], sys.argv[2]
+name, bid, role = sys.argv[1], sys.argv[2], sys.argv[3]
 def sub(path, pattern, repl, min_count=1):
     s = open(path).read()
     t, n = re.subn(pattern, repl, s, flags=re.M)
@@ -212,9 +212,12 @@ def sub(path, pattern, repl, min_count=1):
 sub("flutter/macos/Runner/Configs/AppInfo.xcconfig", r"^PRODUCT_NAME = .*$", f"PRODUCT_NAME = {name}")
 sub("flutter/macos/Runner/Configs/AppInfo.xcconfig", r"^PRODUCT_BUNDLE_IDENTIFIER = .*$", f"PRODUCT_BUNDLE_IDENTIFIER = {bid}")
 sub("flutter/macos/Runner.xcodeproj/project.pbxproj", r"PRODUCT_BUNDLE_IDENTIFIER = [^;]*;", f"PRODUCT_BUNDLE_IDENTIFIER = {bid};", 3)
-# URL scheme = the lower-case app name, as Rust's get_uri_prefix() expects
+# URL scheme = the lower-case app name, as Rust's get_uri_prefix() expects. The host app also
+# answers <app>-host:// (entrodesk-host://enroll?c=CODE, the admin site's "Open in EntroDesk Host").
 sub("flutter/macos/Runner/Info.plist", r"(<key>CFBundleURLName</key>\s*<string>)[^<]*(</string>)", rf"\g<1>{bid}\g<2>")
-sub("flutter/macos/Runner/Info.plist", r"(<key>CFBundleURLSchemes</key>\s*<array>\s*<string>)[^<]*(</string>)", rf"\g<1>{name.lower()}\g<2>")
+schemes = [name.lower()] + ([re.sub(r"host$", "", name.lower()) + "-host"] if role == "host" else [])
+arr = "".join(f"\n\t\t\t\t<string>{x}</string>" for x in schemes)
+sub("flutter/macos/Runner/Info.plist", r"(<key>CFBundleURLSchemes</key>\s*<array>)(\s*<string>[^<]*</string>)+", lambda m: m.group(1) + arr)
 # build.py copies the `service` binary into the built .app
 sub("build.py", r"Release/[A-Za-z0-9]+\.app/Contents/MacOS/", f"Release/{name}.app/Contents/MacOS/")
 PY

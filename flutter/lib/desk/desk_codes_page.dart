@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 
+import 'desk_host_setup.dart';
 import 'desk_ui.dart';
 
 /// desk-agent's local feed. Its address is desk-agent's `mail_viewer` (default 127.0.0.1:8765); a Mac that
@@ -39,7 +40,9 @@ Future<String> _httpFetch(String path) async {
 class DeskCodesPage extends StatefulWidget {
   final DeskFetch fetch;
   final Duration every;
-  const DeskCodesPage({Key? key, this.fetch = _httpFetch, this.every = const Duration(seconds: 3)}) : super(key: key);
+  final DeskHostSystem system; // "Sign out this Mac"
+  const DeskCodesPage({Key? key, this.fetch = _httpFetch, this.every = const Duration(seconds: 3), this.system = const DeskHostSystem()})
+      : super(key: key);
 
   @override
   State<DeskCodesPage> createState() => _DeskCodesPageState();
@@ -330,7 +333,7 @@ class _DeskCodesPageState extends State<DeskCodesPage> with AutomaticKeepAliveCl
           child: Column(children: [
             row(tr('name'), (_st['name'] ?? '—').toString()),
             row(tr('mode'),
-                mode == 'dedicated' ? '${tr('mode_dedicated')}${assigned.isNotEmpty ? ' · ${assigned.replaceFirst('op_', '')}' : ''}' : (mode.isEmpty ? '—' : tr('mode_shared'))),
+                mode == 'dedicated' ? '${tr('mode_dedicated')}${assigned.isNotEmpty ? ' · ${assigned.replaceFirst('op_', '')}' : ''}' : (mode == 'unassigned' ? tr('mode_unassigned') : (mode.isEmpty ? '—' : tr('mode_shared')))),
             row(tr('screen_rec'), screen == true ? tr('allowed') : (screen == false ? tr('not_allowed') : tr('unknown')),
                 screen == true ? DeskColors.greenText : (screen == false ? DeskColors.red : null)),
             row(tr('server_conn'), _st['server_ok'] == true ? tr('connected') : tr('not_connected'),
@@ -339,6 +342,10 @@ class _DeskCodesPageState extends State<DeskCodesPage> with AutomaticKeepAliveCl
         ),
         const SizedBox(height: 12),
         Text(tr('host_note'), style: const TextStyle(fontSize: 12, color: DeskColors.muted, height: 1.5)),
+        const SizedBox(height: 14),
+        DeskButton(tr('mac_signout'), primary: false, onPressed: () async {
+          if (await deskSignOutMac(context, widget.system, name: (_st['name'] ?? '').toString())) DeskHostHome.signedOut.value++;
+        }),
       ]),
     );
   }

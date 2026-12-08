@@ -6,7 +6,7 @@ import 'package:flutter_hbb/desktop/pages/desktop_setting_page.dart';
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
 import 'package:flutter_hbb/desk/desk_api.dart';
 import 'package:flutter_hbb/desk/desk_home_page.dart';
-import 'package:flutter_hbb/desk/desk_codes_page.dart';
+import 'package:flutter_hbb/desk/desk_host_setup.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
 import 'package:get/get.dart';
@@ -53,11 +53,12 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
         unselectedIcon: Icons.home_outlined,
         closable: false,
         // Desk Gateway operator build: Macs come from the mediator, not ID + password.
-        // Host build: the vendor codes for this Mac's people (desk-agent's local feed).
+        // Host build: "Set up this Mac" until desk-agent is enrolled, then the vendor codes for
+        // this Mac's people (desk-agent's local feed).
         page: DeskApi.isOperator
             ? const DeskHomePage(key: ValueKey(kTabLabelHomePage))
             : DeskApi.isHost
-                ? const DeskCodesPage(key: ValueKey(kTabLabelHomePage))
+                ? const DeskHostHome(key: ValueKey(kTabLabelHomePage))
                 : DesktopHomePage(
                     key: const ValueKey(kTabLabelHomePage),
                   )));

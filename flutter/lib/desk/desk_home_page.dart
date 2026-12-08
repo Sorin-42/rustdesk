@@ -947,7 +947,7 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
             decoration: BoxDecoration(color: DeskColors.chip, borderRadius: BorderRadius.circular(6)),
-            child: Text(tr(h.mode == 'dedicated' ? 'dedicated' : 'shared'),
+            child: Text(tr(h.mode == 'dedicated' ? 'dedicated' : (h.mode == 'unassigned' ? 'unassigned_short' : 'shared')),
                 style: const TextStyle(fontFamily: deskMono, fontSize: 11, color: DeskColors.muted)),
           ),
           const Spacer(),
