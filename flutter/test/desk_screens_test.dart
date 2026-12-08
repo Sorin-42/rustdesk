@@ -125,7 +125,7 @@ class _FakeUser {
 
 Map<String, dynamic> _hostFeed(int now, {required bool connected}) => {
       'status': {
-        'name': 'mac-02', 'host_id': 'host_mac02', 'registered': true, 'server_ok': true, 'screen_ok': true, 'mode': 'shared',
+        'name': 'mac-02', 'host_id': 'host_mac02', 'registered': true, 'server_ok': true, 'mode': 'shared',
         'state': connected ? 'busy' : 'ready', 'version': '0.1.0', 'now': now,
         'connected': connected ? [{'operator': 'op_ana_li', 'name': 'Ana Li', 'username': 'ana', 'address': 'ana@entrox.dev', 'since': now - 25 * 60}] : [],
       },

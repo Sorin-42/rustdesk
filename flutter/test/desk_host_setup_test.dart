@@ -371,7 +371,7 @@ void main() {
       ..answers = true
       ..signoutErr = "desk-agent: error sending request: tcp connect error (the server wasn't told; nothing changed)";
     Future<String> fetch(String path) async => jsonEncode(path == '/api/status'
-        ? {'name': 'mac-01', 'registered': true, 'server_ok': false, 'screen_ok': true, 'mode': 'dedicated', 'assigned_op': 'op_zhilin', 'connected': [], 'now': 1}
+        ? {'name': 'mac-01', 'registered': true, 'server_ok': false, 'mode': 'dedicated', 'assigned_op': 'op_zhilin', 'connected': [], 'now': 1}
         : {'days': 7, 'now': 1, 'connected': [], 'identities': []});
     await tester.pumpWidget(_app(DeskHostHome(
         system: mac, ready: () => DeskCodesPage(fetch: fetch, system: mac, every: const Duration(hours: 1)), every: const Duration(milliseconds: 300))));

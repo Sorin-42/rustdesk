@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   final now = 1796500000;
   final person = {'operator': 'op_ana', 'name': 'Ana Li', 'username': 'ana', 'address': 'ana@example.com', 'since': now - 600};
-  Map<String, dynamic> status(bool on) => {'name': 'mac-01', 'registered': true, 'server_ok': true, 'screen_ok': false, 'mode': 'shared', 'connected': on ? [person] : []};
+  Map<String, dynamic> status(bool on) => {'name': 'mac-01', 'registered': true, 'server_ok': true, 'mode': 'shared', 'connected': on ? [person] : []};
   Map<String, dynamic> codes(bool on) => {
         'days': 7,
         'now': now,
@@ -55,7 +55,7 @@ void main() {
     expect(find.text('4821'), findsOneWidget);
     expect(find.text('Shared'), findsNWidgets(2), reason: 'the shared card and the Mac mode');
     expect(find.textContaining('not verified'), findsOneWidget);
-    expect(find.text('Not allowed'), findsOneWidget, reason: 'screen recording in the This Mac panel');
+    expect(find.text('Not allowed'), findsNothing, reason: 'no screen recording row: the agent can\'t read it');
     await tester.tap(find.text('Old code'));
     await tester.pumpAndSettle();
     expect(asked, contains('/api/m/m_1'));

@@ -1,7 +1,7 @@
 // Desk Gateway: the host app's home screen (replaces RustDesk's ID/password panel on the Mac workers).
 //
 // From desk-agent's local feed on 127.0.0.1:8765:
-//   /api/status  this Mac: name, registered, server reachable, screen recording, who is connected
+//   /api/status  this Mac: name, registered, server reachable, who is connected
 //   /api/codes   the connected person's codes only (their own address, then shared addresses
 //                assigned to them), last 7 days
 //   /api/m/<id>  one message as plain text
@@ -321,7 +321,6 @@ class _DeskCodesPageState extends State<DeskCodesPage> with AutomaticKeepAliveCl
         );
     final mode = (_st['mode'] ?? '').toString();
     final assigned = (_st['assigned_op'] ?? '').toString();
-    final screen = _st['screen_ok'];
     return SizedBox(
       width: 300,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -334,8 +333,6 @@ class _DeskCodesPageState extends State<DeskCodesPage> with AutomaticKeepAliveCl
             row(tr('name'), (_st['name'] ?? '—').toString()),
             row(tr('mode'),
                 mode == 'dedicated' ? '${tr('mode_dedicated')}${assigned.isNotEmpty ? ' · ${assigned.replaceFirst('op_', '')}' : ''}' : (mode == 'unassigned' ? tr('mode_unassigned') : (mode.isEmpty ? '—' : tr('mode_shared')))),
-            row(tr('screen_rec'), screen == true ? tr('allowed') : (screen == false ? tr('not_allowed') : tr('unknown')),
-                screen == true ? DeskColors.greenText : (screen == false ? DeskColors.red : null)),
             row(tr('server_conn'), _st['server_ok'] == true ? tr('connected') : tr('not_connected'),
                 _st['server_ok'] == true ? DeskColors.greenText : DeskColors.red),
           ]),
