@@ -20,8 +20,9 @@ This fork is not affiliated with or endorsed by the RustDesk project.
 | `.github/workflows/desk-windows.yml` | Windows build of the user app (upstream's Windows job, without the host-only drivers) |
 | `desk/branding/` | the icon (`make_icons.py` draws it) |
 
-Build settings: only `DESK_K1_KEYS` (the mediator's public keys) is required. The server address
-is entered in the app, and hbbs/hbbr come from the mediator's signed answer, so nothing
+Build settings: only `DESK_K1_KEYS` (the mediator's public keys) is required, and only for the host
+app. A user app built without it asks for the key next to the server address (kept only once the
+server's signed answer matches it). The server address is entered in the app, and hbbs/hbbr come from the mediator's signed answer, so nothing
 domain-specific is built in. See the top of `desk/build-macos.sh` for the optional settings.
 
 **Source for users (AGPL-3.0 section 13):** set `DESK_SOURCE_URL` to where this branch is

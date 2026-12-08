@@ -47,6 +47,7 @@ class _DeskHomePageState extends State<DeskHomePage>
   Timer? _poll;
 
   final _server = TextEditingController();
+  final _key = TextEditingController();
   final _invite = TextEditingController();
   final _name = TextEditingController();
   final _code = TextEditingController();
@@ -65,6 +66,7 @@ class _DeskHomePageState extends State<DeskHomePage>
   void dispose() {
     _poll?.cancel();
     _server.dispose();
+    _key.dispose();
     _invite.dispose();
     _name.dispose();
     _code.dispose();
@@ -114,6 +116,7 @@ class _DeskHomePageState extends State<DeskHomePage>
       final api = (_status['api'] ?? '').toString();
       _server.text = api.isNotEmpty ? api : (_status['api_built_in'] ?? '').toString();
     }
+    if (_key.text.isEmpty) _key.text = (_status['k1'] ?? '').toString();
     if (!mounted) return;
     setState(() => _phase = phase);
   }
@@ -168,7 +171,8 @@ class _DeskHomePageState extends State<DeskHomePage>
   // ---------------------------------------------------------------- actions
   Future<void> _enroll() => _run(() async {
         // The server address is checked first: its answer must be signed with the Desk key.
-        final s = await DeskApi.setServer(_server.text.trim());
+        final s = await DeskApi.setServer(
+            _server.text.trim(), _needKey ? _key.text.trim() : '');
         if (!s.ok) {
           _error = s.message;
           return;
@@ -224,17 +228,26 @@ class _DeskHomePageState extends State<DeskHomePage>
   /// it answers with the same Desk signature, so this computer stays enrolled.
   Future<void> _changeServer() async {
     final ctl = TextEditingController(text: (_status['api'] ?? '').toString());
+    final keyCtl = TextEditingController(text: (_status['k1'] ?? '').toString());
     final url = await showDialog<String>(
         context: context,
         builder: (c) => AlertDialog(
               title: const Text('Server address / 服务器地址'),
-              content: TextField(
-                controller: ctl,
-                autofocus: true,
-                keyboardType: TextInputType.url,
-                decoration: const InputDecoration(hintText: 'desk-api.example.com'),
-                onSubmitted: (v) => Navigator.pop(c, v),
-              ),
+              content: Column(mainAxisSize: MainAxisSize.min, children: [
+                TextField(
+                  controller: ctl,
+                  autofocus: true,
+                  keyboardType: TextInputType.url,
+                  decoration: const InputDecoration(
+                      labelText: 'Server address / 服务器地址',
+                      hintText: 'desk-api.example.com'),
+                  onSubmitted: (v) => Navigator.pop(c, v),
+                ),
+                if (_needKey) ...[
+                  const SizedBox(height: 12),
+                  _keyField(keyCtl),
+                ],
+              ]),
               actions: [
                 TextButton(
                     onPressed: () => Navigator.pop(c),
@@ -244,10 +257,12 @@ class _DeskHomePageState extends State<DeskHomePage>
                     child: const Text('Save / 保存')),
               ],
             ));
+    final key = keyCtl.text.trim();
     ctl.dispose();
+    keyCtl.dispose();
     if (url == null || url.trim().isEmpty) return;
     await _run(() async {
-      final r = await DeskApi.setServer(url.trim());
+      final r = await DeskApi.setServer(url.trim(), _needKey ? key : '');
       if (!r.ok) {
         _error = r.message;
         return;
@@ -386,12 +401,28 @@ class _DeskHomePageState extends State<DeskHomePage>
         ),
       );
 
+  /// Builds without DESK_K1_KEYS: the person enters the server's public key (from the owner,
+  /// `deskctl init` / k1.pub). It's kept only once the server's signed answer matches it.
+  bool get _needKey => _status['k1_built_in'] == false;
+
+  Widget _keyField(TextEditingController c) => TextField(
+        controller: c,
+        style: _mono,
+        decoration: const InputDecoration(
+            labelText: 'Server public key / 服务器公钥',
+            hintText: 'med-2026-12:AbC…',
+            helperText: 'From the owner (k1.pub) / 由管理员提供',
+            border: OutlineInputBorder()),
+      );
+
   Widget _enrollView() => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _title('Join $_app', '加入 $_app'),
           Text(
-              'Enter your $_app server and the invite code the owner sent you.\n输入 $_app 服务器地址和管理员发给你的邀请码。'),
+              _needKey
+                  ? 'Enter your $_app server, its public key and the invite code the owner sent you.\n输入 $_app 服务器地址、公钥和管理员发给你的邀请码。'
+                  : 'Enter your $_app server and the invite code the owner sent you.\n输入 $_app 服务器地址和管理员发给你的邀请码。'),
           const SizedBox(height: 16),
           TextField(
             controller: _server,
@@ -401,6 +432,10 @@ class _DeskHomePageState extends State<DeskHomePage>
                 hintText: 'desk-api.example.com',
                 border: OutlineInputBorder()),
           ),
+          if (_needKey) ...[
+            const SizedBox(height: 12),
+            _keyField(_key),
+          ],
           const SizedBox(height: 12),
           TextField(
             controller: _invite,

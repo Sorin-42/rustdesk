@@ -1,7 +1,8 @@
 # EntroDesk for macOS (Apple silicon): the user app (.dmg) and the host app for the Mac workers.
 #
 # Repository variables (Settings → Secrets and variables → Actions → Variables):
-#   DESK_K1_KEYS (required: the mediator's public keys, from `deskctl init` or <data>/k1.pub)
+#   DESK_K1_KEYS (the mediator's public keys, from `deskctl init` or <data>/k1.pub). Required for
+#             the host app; without it the user app asks for the key next to the server address.
 #   optional: DESK_APP_NAME, DESK_BUNDLE_ID, DESK_SOURCE_URL, DESK_API_URL (pre-fills the address),
 #             DESK_MAC_RUNNER (default macos-15; e.g. macos-26 when your account gets those runners)
 # These are public values, so variables rather than secrets. The server address itself is entered

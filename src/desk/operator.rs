@@ -139,8 +139,7 @@ fn normalize_url(u: &str) -> String {
 /// `GET {base}/v1/config`: where hbbs/hbbr are, their key, the update feed, and the mediator's
 /// own canonical address. Accepted only with a valid K1 signature over our fresh nonce, so a
 /// mistyped or hostile address can't hand the app a fake server.
-fn fetch_server(base: &str) -> Result<Value, ApiErr> {
-    let keys = super::k1().ok_or_else(|| ApiErr::local("not_configured", "this build has no mediator keys"))?;
+fn fetch_server(base: &str, keys: &desk_auth::KeySet) -> Result<Value, ApiErr> {
     let nonce = desk_auth::b64u(&hbb_common::rand::random::<[u8; 18]>());
     let http = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
@@ -155,7 +154,7 @@ fn fetch_server(base: &str) -> Result<Value, ApiErr> {
     let kid = resp.headers().get("desk-kid").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
     let sig = resp.headers().get("desk-resp-sig").and_then(|v| v.to_str().ok()).unwrap_or("").to_owned();
     let bytes = resp.bytes().map_err(|e| ApiErr::local("network", &e.to_string()))?;
-    if status != 200 || desk_auth::verify_response(&keys, &kid, status, &nonce, &bytes, &sig).is_err() {
+    if status != 200 || desk_auth::verify_response(keys, &kid, status, &nonce, &bytes, &sig).is_err() {
         return Err(ApiErr::local("not_desk", "that address doesn't answer as your server"));
     }
     let body: Value = serde_json::from_slice(&bytes).map_err(|_| ApiErr::local("not_desk", "unreadable answer"))?;
@@ -173,13 +172,39 @@ pub fn saved_server() -> Option<Value> {
     serde_json::from_str(body).ok()
 }
 
+/// The key as people paste it: `kid:b64url[,…]`, or the whole `k1.pub` file / `deskctl init`
+/// output (any line that parses, `#` comments and blank lines skipped).
+fn normalize_key(k: &str) -> String {
+    k.lines()
+        .map(|l| l.trim().trim_start_matches("DESK_K1_KEYS=").trim_matches('"').trim())
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        // a whole line `kid:b64,…`, else its last word (`K1 public key: kid:b64`)
+        .filter_map(|l| [l, l.split_whitespace().last().unwrap_or("")].into_iter().find(|c| desk_auth::KeySet::parse(c).is_ok()))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// Use the mediator at `url` from now on (typed by the person, or after a domain move).
-pub fn set_server(url: &str) -> Result<Value, ApiErr> {
+/// `key`: the mediator's public key, for builds without one built in. Kept only if the server
+/// answers with a signature that verifies under it (so a typo can't be saved).
+pub fn set_server(url: &str, key: &str) -> Result<Value, ApiErr> {
     let base = normalize_url(url);
     if base.is_empty() {
         return Err(ApiErr::local("bad_url", "enter your server address"));
     }
-    let info = fetch_server(&base)?;
+    let entered = if super::k1_built_in().is_some() || key.trim().is_empty() { String::new() } else { normalize_key(key) };
+    if super::k1_built_in().is_none() && !key.trim().is_empty() && entered.is_empty() {
+        return Err(ApiErr::local("bad_key", "that isn't a server public key"));
+    }
+    let keys = if entered.is_empty() {
+        super::k1().ok_or_else(|| ApiErr::local("no_key", "enter your server's public key"))?
+    } else {
+        desk_auth::KeySet::parse(&entered).map_err(|_| ApiErr::local("bad_key", "that isn't a server public key"))?
+    };
+    let info = fetch_server(&base, &keys)?;
+    if !entered.is_empty() {
+        hbb_common::config::LocalConfig::set_option(super::K1_OPTION.into(), entered);
+    }
     // The mediator names its own canonical address; follow it if it differs (it's signed).
     let canonical = info["api_url"].as_str().map(normalize_url).filter(|u| !u.is_empty()).unwrap_or(base);
     hbb_common::config::LocalConfig::set_option("desk-api-url".into(), canonical.clone());
@@ -194,7 +219,8 @@ fn refresh_server() {
     if base.is_empty() {
         return;
     }
-    match fetch_server(&base) {
+    let Some(keys) = super::k1() else { return };
+    match fetch_server(&base, &keys) {
         Ok(info) => {
             if let Some(u) = info["api_url"].as_str().map(normalize_url).filter(|u| !u.is_empty() && *u != base) {
                 log::warn!("Desk: the mediator moved to {u}");
@@ -249,6 +275,14 @@ fn call(method: &str, path: &str, body: Option<&Value>, who: &str, bearer: Optio
     }
 }
 
+/// The key that was entered in the app (empty when it's built in), for showing it again.
+fn key_text() -> String {
+    if super::k1_built_in().is_some() {
+        return String::new();
+    }
+    hbb_common::config::LocalConfig::get_option(super::K1_OPTION)
+}
+
 fn device_name() -> String {
     crate::common::hostname()
 }
@@ -271,7 +305,7 @@ pub fn status() -> Value {
     let info = SESSION.lock().unwrap().as_ref().map(|s| s.info.clone()).unwrap_or(Value::Null);
     json!({"ok": true, "state": state, "device_id": st.device_id, "trusted_until": st.trusted_until,
            "days_left": ((st.trusted_until - now) / 86400).max(0), "link": st.link, "device_name": device_name(),
-           "hw_backed": false, "role": super::role(), "api": api_url(), "api_built_in": API_URL.unwrap_or(""), "source_url": super::SOURCE_URL, "operator": info["operator"].clone(), "caps": info["caps"].clone(),
+           "hw_backed": false, "role": super::role(), "api": api_url(), "api_built_in": API_URL.unwrap_or(""), "k1_built_in": super::k1_built_in().is_some(), "k1": key_text(), "source_url": super::SOURCE_URL, "operator": info["operator"].clone(), "caps": info["caps"].clone(),
            "min_version": info["min_version"].clone(), "version": crate::VERSION})
 }
 
@@ -406,7 +440,10 @@ pub fn user_message(e: &ApiErr) -> String {
         "needs_wipe" => "This Mac is being reassigned. / 此 Mac 正在重新分配。".into(),
         "not_holding" => "Open a screen session first; the Shelf works during your session. / 请先连接屏幕，Shelf 仅在会话中可用。".into(),
         "no_server" | "bad_url" => format!("Enter your {app} server address. / 请输入 {app} 服务器地址。"),
-        "not_desk" => format!("That address doesn't answer as your {app} server. Check it and try again. / 该地址不是你的 {app} 服务器，请检查后重试。"),
+        "no_key" => format!("Enter your {app} server's public key. / 请输入 {app} 服务器公钥。"),
+        "bad_key" => "That isn't a server public key. It looks like med-2026-12:AbC… / 公钥格式不对，应类似 med-2026-12:AbC…".into(),
+        "not_configured" => format!("Enter your {app} server address and public key. / 请输入 {app} 服务器地址和公钥。"),
+        "not_desk" => format!("That address doesn't answer as your {app} server, or the public key doesn't match. Check both and try again. / 该地址不是你的 {app} 服务器，或公钥不匹配，请检查后重试。"),
         "not_allowed" => "This Mac isn't available to you. / 你无权使用此 Mac。".into(),
         "expired" | "untrusted" | "unknown" => format!("Verify this computer with a new code ({app} home screen). / 请在 {app} 首页重新验证。"),
         "revoked" | "lockdown" => format!("This computer was removed from {app}. / 此电脑已被移出 {app}。"),
@@ -422,8 +459,8 @@ pub fn call_json(method: &str, args: &str) -> String {
         "role" => Ok(json!({"ok": true, "role": super::role()})),
         "status" => Ok(status()),
         "enroll" => enroll(&s("invite"), &s("name")),
-        "server" => Ok(json!({"api_url": api_url(), "api_built_in": API_URL.unwrap_or(""), "server": saved_server()})),
-        "set_server" => set_server(&s("url")),
+        "server" => Ok(json!({"api_url": api_url(), "api_built_in": API_URL.unwrap_or(""), "k1_built_in": super::k1_built_in().is_some(), "k1": key_text(), "server": saved_server()})),
+        "set_server" => set_server(&s("url"), &s("key")),
         "enroll_status" => enroll_status(),
         "verify_start" => verify_start(),
         "verify_finish" => verify_finish(&s("code")),

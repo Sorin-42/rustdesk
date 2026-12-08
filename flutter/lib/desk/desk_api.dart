@@ -48,8 +48,9 @@ class DeskApi {
   static Future<DeskResult> status() => call('status');
   /// The mediator's address (entered here, never built in) and its signed server info.
   static Future<DeskResult> server() => call('server');
-  static Future<DeskResult> setServer(String url) =>
-      call('set_server', {'url': url});
+  /// [key]: the server's public key (`kid:b64url`), only for builds without one built in.
+  static Future<DeskResult> setServer(String url, [String key = '']) =>
+      call('set_server', {'url': url, 'key': key});
   static Future<DeskResult> enroll(String invite, String name) =>
       call('enroll', {'invite': invite, 'name': name});
   static Future<DeskResult> enrollStatus() => call('enroll_status');

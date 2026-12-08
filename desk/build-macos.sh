@@ -6,8 +6,10 @@
 # user: the app people install to open the Macs (DESK_ROLE=operator inside the code; "operator" is
 # still accepted here). host: the app on the Mac workers.
 #
-# Required environment (compiled into the app; see src/desk/mod.rs):
+# Environment (compiled into the app; see src/desk/mod.rs):
 #   DESK_K1_KEYS            kid:b64url,...  the mediator's public keys (deskctl init prints them).
+#                           Required for --role host. Optional for --role user: without it, people
+#                           enter the key in the app next to the server address.
 #                           The only server detail built in: no domain names, so moving the
 #                           mediator needs no new build. People enter the server address in the app
 #                           (or the mediator announces a move); hbbs/hbbr come from its signed answer.
@@ -52,9 +54,10 @@ case "$ROLE" in
   *) echo "--role user|host is required" >&2; exit 2 ;;
 esac
 [ "$(uname -s)" = Darwin ] || { echo "macOS only" >&2; exit 1; }
-for v in DESK_K1_KEYS; do
-  [ -n "${!v:-}" ] || { echo "missing $v (see the top of this script)" >&2; exit 1; }
-done
+if [ -z "${DESK_K1_KEYS:-}" ]; then
+  [ "$ROLE" = user ] || { echo "missing DESK_K1_KEYS (see the top of this script)" >&2; exit 1; }
+  echo "note: no DESK_K1_KEYS; people will enter the server public key in the app" >&2
+fi
 export DESK_APP_NAME="${DESK_APP_NAME:-EntroDesk}"
 export DESK_BUNDLE_ID="${DESK_BUNDLE_ID:-com.entrox.entrodesk}"
 if [ "$ROLE" = host ]; then

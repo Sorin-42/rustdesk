@@ -6,7 +6,8 @@
 //! |----------|---------|
 //! | `DESK_ROLE` | `operator` (the app people connect *from*) or `host` (the Mac worker). Unset → stock RustDesk. |
 //! | `DESK_API_URL` | `https://api.example.com` (desk-api through Cloudflare Tunnel) |
-//! | `DESK_K1_KEYS` | `kid:b64url,…` — the mediator's public keys (from `deskctl init`) |
+//! | `DESK_K1_KEYS` | `kid:b64url,…` — the mediator's public keys (from `deskctl init`). Optional: without
+//! |  | it, people enter the key in the app with the server address (host: agent.toml `k1`). |
 //! | `DESK_STATE_DIR` | host only; default `/Library/Application Support/Desk` |
 //! | `DESK_RENDEZVOUS_SERVER` | your hbbs, `host[:port]` (the VM's public name) |
 //! | `DESK_RELAY_SERVER` | your hbbr, `host[:port]`; default: the rendezvous host |
@@ -66,9 +67,24 @@ pub fn enabled() -> bool {
     role() != "off"
 }
 
-/// The mediator's K1 public keys, compiled in (the trust anchor).
+/// The mediator's K1 public keys (the trust anchor): compiled in with DESK_K1_KEYS, or, in a build
+/// without them, the key the person entered with the server address (operator app only; it is
+/// saved only after the server proved it holds the matching private key, see operator::set_server).
 pub fn k1() -> Option<desk_auth::KeySet> {
-    K1_KEYS.and_then(|s| desk_auth::KeySet::parse(s).ok())
+    k1_built_in().or_else(|| {
+        if !is_operator() {
+            return None;
+        }
+        let saved = config::LocalConfig::get_option(K1_OPTION);
+        desk_auth::KeySet::parse(&saved).ok()
+    })
+}
+
+/// Where the entered K1 key is kept (RustDesk's local config).
+pub const K1_OPTION: &str = "desk-k1-keys";
+
+pub fn k1_built_in() -> Option<desk_auth::KeySet> {
+    K1_KEYS.filter(|s| !s.trim().is_empty()).and_then(|s| desk_auth::KeySet::parse(s).ok())
 }
 
 /// Lock the settings that are part of the trust chain or that the design turns off.
@@ -95,7 +111,11 @@ pub fn init() {
         return;
     }
     if k1().is_none() {
-        log::error!("Desk: built with DESK_ROLE={} but without valid DESK_K1_KEYS", role());
+        if is_operator() {
+            log::info!("Desk: no mediator key yet; the person enters it with the server address");
+        } else {
+            log::warn!("Desk: built without DESK_K1_KEYS; using the key in agent.toml");
+        }
     }
     let mut hard = config::HARD_SETTINGS.write().unwrap();
     let mut builtin = config::BUILTIN_SETTINGS.write().unwrap();

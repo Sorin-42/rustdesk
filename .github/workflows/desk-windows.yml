@@ -3,7 +3,8 @@
 # same Flutter, engine, LLVM and vcpkg pins; without the host-only parts (virtual display and printer
 # drivers, privacy-mode window), which the user app never uses.
 #
-# Repository variables: the same as desk-macos.yml (DESK_K1_KEYS required).
+# Repository variables: the same as desk-macos.yml (DESK_K1_KEYS optional: without it the app asks
+# for the server public key next to the server address).
 # Artifacts: Actions → the run → Artifacts. A desk-… tag also publishes a GitHub release.
 name: EntroDesk Windows
 
@@ -46,7 +47,7 @@ jobs:
       - name: Check settings
         shell: bash
         run: |
-          [ -n "$DESK_K1_KEYS" ] || { echo "::error::Set the repository variable DESK_K1_KEYS (Settings → Secrets and variables → Actions → Variables)"; exit 1; }
+          [ -n "$DESK_K1_KEYS" ] || echo "::notice::No DESK_K1_KEYS: people enter the server public key in the app"
           [[ "$DESK_APP_NAME" =~ ^[A-Za-z][A-Za-z0-9]{0,30}$ ]] || { echo "::error::DESK_APP_NAME: letters and digits only"; exit 1; }
 
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
