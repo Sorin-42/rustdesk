@@ -19,7 +19,7 @@ import 'desk_api.dart';
 import 'desk_ui.dart';
 import 'desk_update.dart';
 
-enum _Phase { loading, unenrolled, pending, untrusted, chooseName, trusted, revoked, error }
+enum _Phase { loading, unenrolled, pending, untrusted, trusted, revoked, error }
 
 enum _Tab { macs, settings }
 
@@ -38,7 +38,7 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
   String _error = '';
   bool _working = false;
   String _sentTo = '';
-  bool _skipName = false;
+  bool _needsAdmin = false; // the server answered not_approved: an admin must still approve this sign-up
   bool _fromLink = false;
   bool _keyFromLink = false;
   bool _editKey = false;
@@ -53,7 +53,7 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
 
   // live username check
   Timer? _debounce;
-  String _checkState = ''; // '' | checking | available | taken | bad
+  String _allocated = ''; // vendor email allocated by an admin, shown read-only at sign-up
   String _mailDomain = '';
   String _serverChecked = '';
   int _checkSeq = 0;
@@ -85,14 +85,20 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
 
   // ---------------------------------------------------------------- invite links
   /// entrodesk://join?server=…&code=… (opened from the link) or the same pasted into the invite box.
-  void _onLink() {
+  Future<void> _onLink() async {
     final link = DeskApi.inviteLink.value;
     if (link == null || !mounted) return;
     // Still loading: keep it until we know this device is not enrolled (_refresh calls back here).
     if (_phase == _Phase.loading) return;
     DeskApi.inviteLink.value = null;
-    // An enrolled app ignores invite links: they never switch its server.
-    if (_phase != _Phase.unenrolled) return;
+    // An enrolled app ignores invite links: they never switch its server. A sign-up that was never
+    // finished (no code entered yet) is dropped for the new link.
+    if (_phase != _Phase.unenrolled) {
+      if (!_signupUnfinished) return;
+      await DeskApi.resetLocal();
+      await _refresh();
+      if (!mounted || _phase != _Phase.unenrolled) return;
+    }
     setState(() {
       if (link.server.isNotEmpty) _server.text = link.server;
       if (link.code.isNotEmpty) _invite.text = link.code;
@@ -143,6 +149,43 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
     return _Phase.error;
   }
 
+  /// Signed up on this computer but never verified (no code entered yet): may be cancelled.
+  bool get _signupUnfinished =>
+      _phase == _Phase.pending || (_phase == _Phase.untrusted && ((_status['trusted_until'] ?? 0) as num) == 0);
+
+  /// The server no longer knows this sign-up (person or device deleted, or denied).
+  static bool _gone(DeskResult r) =>
+      ['unknown_device', 'unknown_enrollment', 'denied'].contains(r.error) || ['denied', 'revoked'].contains(r['status']);
+
+  /// Back to the sign-up form with a note (the Rust side already forgot the sign-up).
+  Future<void> _backToSignup(String why) async {
+    await DeskApi.resetLocal();
+    _sentTo = '';
+    _needsAdmin = false;
+    _code.clear();
+    await _refresh();
+    if (mounted) setState(() => _error = why);
+  }
+
+  Future<void> _startOver() async {
+    final yes = await showDialog<bool>(
+        context: context,
+        builder: (c) => Theme(
+              data: deskTheme(c),
+              child: AlertDialog(
+                backgroundColor: Colors.white,
+                title: Text(tr('cancel_signup_title')),
+                content: SizedBox(width: 400, child: Text(tr('cancel_signup_sub'))),
+                actions: [
+                  DeskButton(tr('cancel'), primary: false, onPressed: () => Navigator.pop(c, false)),
+                  DeskButton(tr('cancel_signup'), onPressed: () => Navigator.pop(c, true)),
+                ],
+              ),
+            ));
+    if (yes != true) return;
+    await _run(() => _backToSignup(''));
+  }
+
   String get _usernameNow => (_status['username'] ?? '').toString();
   String get _addressNow {
     final a = (_status['address'] ?? '').toString();
@@ -167,9 +210,6 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
       }
     } else {
       _status = s.data;
-    }
-    if (phase == _Phase.trusted && _usernameNow.isEmpty && !_skipName && _status['operator'] is Map) {
-      phase = _Phase.chooseName;
     }
     if (_server.text.isEmpty) {
       final api = (_status['api'] ?? '').toString();
@@ -205,8 +245,12 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
       if (!mounted) return;
       if (r['status'] == 'approved') {
         await _run(_continueVerify);
-      } else if (r['status'] == 'denied' || r.error == 'revoked') {
+      } else if (_gone(r)) {
+        await _backToSignup(tr('signup_gone'));
+      } else if (r.error == 'revoked') {
         _refresh();
+      } else if (r['status'] == 'pending' && !_needsAdmin) {
+        setState(() => _needsAdmin = true);
       }
     } else if (_phase == _Phase.trusted) {
       _loadHosts();
@@ -244,43 +288,27 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
     return s;
   }
 
+  /// Once server and invite are known: the vendor email an admin already allocated, if any (read-only).
   void _scheduleCheck() {
     _debounce?.cancel();
-    final u = _username.text.trim().toLowerCase();
-    if (u.isEmpty) {
-      setState(() => _checkState = '');
+    if (_invite.text.trim().isEmpty || _server.text.trim().isEmpty) {
+      if (_allocated.isNotEmpty) setState(() => _allocated = '');
       return;
     }
-    if (!RegExp(r'^[a-z0-9][a-z0-9._-]{1,30}[a-z0-9]$').hasMatch(u) || u.contains('..')) {
-      setState(() => _checkState = 'bad');
-      return;
-    }
-    setState(() => _checkState = 'checking');
-    _debounce = Timer(const Duration(milliseconds: 450), () => _check(u));
+    _debounce = Timer(const Duration(milliseconds: 450), _check);
   }
 
-  Future<void> _check(String u) async {
+  Future<void> _check() async {
     final seq = ++_checkSeq;
-    if (_invite.text.trim().isEmpty || _server.text.trim().isEmpty) {
-      if (mounted) setState(() => _checkState = '');
-      return;
-    }
     final s = await _ensureServer();
-    if (s == null || !s.ok) {
-      if (mounted && seq == _checkSeq) setState(() => _checkState = '');
-      return;
-    }
-    final r = await DeskApi.usernameCheck(_invite.text.trim(), u);
+    if (s == null || !s.ok) return;
+    final r = await DeskApi.usernameCheck(_invite.text.trim(), '');
     if (!mounted || seq != _checkSeq) return;
     setState(() {
-      if (!r.ok) {
-        _checkState = '';
-        return;
-      }
       if ((r['domain'] ?? '').toString().isNotEmpty) _mailDomain = r['domain'].toString();
-      final current = (r['current'] ?? '').toString();
-      if (current.isNotEmpty && _username.text.trim().isEmpty) _username.text = current;
-      _checkState = r['available'] == true ? 'available' : (r['reason'] == 'bad_username' ? 'bad' : 'taken');
+      final cur = (r['current'] ?? '').toString();
+      final addr = (r['current_address'] ?? '').toString();
+      _allocated = !r.ok || cur.isEmpty ? '' : (addr.isNotEmpty ? addr : (_mailDomain.isEmpty ? cur : '$cur@$_mailDomain'));
     });
   }
 
@@ -294,10 +322,9 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
           _error = s.message;
           return;
         }
-        final r = await DeskApi.enroll(_invite.text.trim(), _device.text.trim(), _username.text.trim());
+        final r = await DeskApi.enroll(_invite.text.trim(), _device.text.trim(), '');
         if (!r.ok) {
           _error = r.message;
-          if (r.error == 'username_taken') _checkState = 'taken';
           return;
         }
         _invite.clear();
@@ -311,13 +338,17 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
   /// Approved (the invite is the approval): the one-time code is emailed now and the code step shows.
   Future<void> _continueVerify() async {
     final v = await DeskApi.verifyStart();
+    if (_gone(v)) return _backToSignup(tr('signup_gone'));
     if (v.ok && v['verified'] == true) {
       await _refresh();
       return;
     }
     await _refresh();
     if (v.ok) {
+      _needsAdmin = false;
       _sentTo = (v['sent_to'] ?? '').toString();
+    } else if (v.error == 'not_approved') {
+      _needsAdmin = true;
     } else {
       _error = v.message;
     }
@@ -325,10 +356,16 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
 
   Future<void> _sendCode() => _run(() async {
         final r = await DeskApi.verifyStart();
+        if (_gone(r)) return _backToSignup(tr('signup_gone'));
+        if (r.error == 'not_approved') {
+          _needsAdmin = true;
+          return;
+        }
         if (!r.ok) {
           _error = r.message;
           return;
         }
+        _needsAdmin = false;
         if (r['verified'] == true) {
           await _refresh();
           return;
@@ -338,23 +375,13 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
 
   Future<void> _verify() => _run(() async {
         final r = await DeskApi.verifyFinish(_code.text.replaceAll(' ', ''));
+        if (_gone(r)) return _backToSignup(tr('signup_gone'));
         if (!r.ok) {
           _error = r.message;
           return;
         }
         _code.clear();
         _sentTo = '';
-        await _refresh();
-      });
-
-  Future<void> _saveUsername() => _run(() async {
-        final r = await DeskApi.setUsername(_username.text.trim());
-        if (!r.ok) {
-          _error = r.message;
-          return;
-        }
-        _status['username'] = r['username'];
-        _status['address'] = r['address'];
         await _refresh();
       });
 
@@ -461,11 +488,9 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
           case _Phase.unenrolled:
             return _splitScreen(_signupForm());
           case _Phase.pending:
-            return _splitScreen(_pendingView());
+            return _splitScreen(_verifyView());
           case _Phase.untrusted:
             return _splitScreen(_verifyView());
-          case _Phase.chooseName:
-            return _splitScreen(_chooseNameView());
           case _Phase.revoked:
             return _splitScreen(_revokedView());
           case _Phase.error:
@@ -569,15 +594,6 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
       SizedBox(width: double.infinity, child: DeskButton(label, onPressed: onPressed, busy: _working, height: 48));
 
   Widget _signupForm() {
-    final u = _username.text.trim().toLowerCase();
-    final addr = u.isEmpty ? '' : (_mailDomain.isEmpty ? u : '$u@$_mailDomain');
-    final (String txt, Color col) = switch (_checkState) {
-      'available' => (tr('avail'), DeskColors.greenText),
-      'taken' => (tr('taken'), DeskColors.red),
-      'bad' => (tr('bad_username'), DeskColors.red),
-      'checking' => (tr('checking'), DeskColors.muted),
-      _ => ('', DeskColors.muted),
-    };
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       _heading(tr('join'), _fromLink ? tr('link_filled') : tr('join_sub')),
       DeskLabeled(
@@ -626,28 +642,18 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
               onChanged: (_) => _scheduleCheck(),
             )),
       ],
-      const SizedBox(height: 18),
-      DeskLabeled(
-        tr('username'),
-        TextField(
-          controller: _username,
-          style: const TextStyle(fontSize: 16),
-          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9._-]')), LengthLimitingTextInputFormatter(32)],
-          decoration: deskInput(hint: 'zhilin'),
-          onChanged: (_) => _scheduleCheck(),
-          onSubmitted: (_) => _signup(),
-        ),
-        below: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(tr('username_note'), style: const TextStyle(fontSize: 13, color: DeskColors.muted)),
-          const SizedBox(height: 2),
-          Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
-            Text(addr.isEmpty ? (_mailDomain.isEmpty ? 'username' : 'username@$_mailDomain') : addr,
-                style: TextStyle(fontFamily: deskMono, fontSize: 13, fontWeight: FontWeight.w600, color: addr.isEmpty ? DeskColors.muted : DeskColors.ink)),
-            const SizedBox(width: 8),
-            Text(txt, style: TextStyle(fontSize: 13, color: col)),
-          ]),
-        ]),
-      ),
+      if (_allocated.isNotEmpty) ...[
+        const SizedBox(height: 18),
+        DeskLabeled(
+            tr('address'),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(color: DeskColors.chip, borderRadius: BorderRadius.circular(10), border: Border.all(color: DeskColors.border)),
+              child: SelectableText(_allocated, style: deskMonoStyle.copyWith(fontSize: 15, fontWeight: FontWeight.w600)),
+            ),
+            below: Text(tr('vendor_email_admin'), style: const TextStyle(fontSize: 13, color: DeskColors.muted))),
+      ],
       const SizedBox(height: 18),
       DeskLabeled(
           tr('device_name'),
@@ -658,76 +664,7 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
             decoration: deskInput(helper: tr('device_help')),
           )),
       const SizedBox(height: 22),
-      _wideButton(tr('create'), (_checkState == 'taken' || _checkState == 'bad' || u.isEmpty) ? null : _signup),
-      _errorLine(),
-    ]);
-  }
-
-  Widget _chooseNameView() {
-    final u = _username.text.trim().toLowerCase();
-    final dom = _mailDomain;
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _heading(tr('choose_title'), tr('choose_sub')),
-      DeskLabeled(
-        tr('username'),
-        TextField(
-          controller: _username,
-          autofocus: true,
-          style: const TextStyle(fontSize: 16),
-          inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9._-]')), LengthLimitingTextInputFormatter(32)],
-          decoration: deskInput(hint: 'zhilin'),
-          onChanged: (_) => setState(() {}),
-          onSubmitted: (_) => _saveUsername(),
-        ),
-        below: Text(u.isEmpty ? (dom.isEmpty ? 'username' : 'username@$dom') : (dom.isEmpty ? u : '$u@$dom'),
-            style: const TextStyle(fontFamily: deskMono, fontSize: 13, fontWeight: FontWeight.w600)),
-      ),
-      const SizedBox(height: 22),
-      _wideButton(tr('choose_save'), u.length < 3 ? null : _saveUsername),
-      const SizedBox(height: 8),
-      Center(
-        child: TextButton(
-          onPressed: _working
-              ? null
-              : () {
-                  _skipName = true;
-                  setState(() => _phase = _Phase.trusted);
-                },
-          child: Text(tr('later'), style: const TextStyle(color: DeskColors.muted)),
-        ),
-      ),
-      _errorLine(),
-    ]);
-  }
-
-  Widget _pendingView() {
-    final link = (_status['link'] ?? '').toString();
-    final showLink = link.startsWith('http') || link.startsWith('/start');
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _heading(tr('pending_title'), tr('pending_sub')),
-      if (showLink) ...[
-        Text(tr('pending_tg'), style: const TextStyle(fontSize: 13)),
-        const SizedBox(height: 6),
-        Container(
-          padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
-          decoration: BoxDecoration(color: Colors.white, border: Border.all(color: DeskColors.border), borderRadius: BorderRadius.circular(10)),
-          child: Row(children: [
-            Expanded(child: SelectableText(link, style: deskMonoStyle)),
-            IconButton(
-              tooltip: tr('copy'),
-              icon: const Icon(Icons.copy, size: 18),
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: link));
-                showToast(tr('copied'));
-              },
-            ),
-          ]),
-        ),
-        const SizedBox(height: 18),
-      ],
-      const ClipRRect(
-          borderRadius: BorderRadius.all(Radius.circular(4)),
-          child: LinearProgressIndicator(color: DeskColors.orange, backgroundColor: DeskColors.border)),
+      _wideButton(tr('create'), _signup),
       _errorLine(),
     ]);
   }
@@ -755,7 +692,25 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
         _wideButton(tr('verify'), _verify),
         TextButton(onPressed: _working ? null : _sendCode, child: Text(tr('resend'), style: const TextStyle(color: DeskColors.muted))),
       ],
+      if (_phase == _Phase.pending && _needsAdmin)
+        Padding(
+          padding: const EdgeInsets.only(top: 14),
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(color: const Color(0xFFFFF4E5), borderRadius: BorderRadius.circular(10)),
+            child: Text(tr('needs_admin'), style: const TextStyle(fontSize: 13, height: 1.4)),
+          ),
+        ),
       _errorLine(),
+      if (_signupUnfinished)
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: TextButton(
+            onPressed: _working ? null : _startOver,
+            child: Text(tr('cancel_signup'), style: const TextStyle(color: DeskColors.muted)),
+          ),
+        ),
     ]);
   }
 
@@ -843,26 +798,16 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(color: DeskColors.ink2, borderRadius: BorderRadius.circular(10)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(_usernameNow.isNotEmpty ? _usernameNow : name,
+            Text(name.isNotEmpty ? name : _usernameNow,
                 style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 13)),
-            if (_usernameNow.isNotEmpty) ...[
+            if (_addressNow.isNotEmpty) ...[
               const SizedBox(height: 2),
               SelectableText(_addressNow, style: const TextStyle(fontFamily: deskMono, color: DeskColors.mutedDark, fontSize: 11)),
               const SizedBox(height: 4),
               Text(tr('addr_note'), style: const TextStyle(color: DeskColors.mutedDark, fontSize: 11, height: 1.4)),
             ] else ...[
               const SizedBox(height: 4),
-              Text(tr('no_username'), style: const TextStyle(color: DeskColors.mutedDark, fontSize: 11)),
-              InkWell(
-                onTap: () => setState(() {
-                  _skipName = false;
-                  _phase = _Phase.chooseName;
-                }),
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(tr('pick_now'), style: const TextStyle(color: DeskColors.orangeSoft, fontSize: 12, fontWeight: FontWeight.w600)),
-                ),
-              ),
+              Text(tr('no_vendor_email'), style: const TextStyle(color: DeskColors.mutedDark, fontSize: 11, height: 1.4)),
             ],
           ]),
         ),
@@ -989,8 +934,10 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
       const SizedBox(height: 16),
       card(tr('account'), [
         row(tr('name'), Text((op['name'] ?? '').toString(), style: const TextStyle(fontWeight: FontWeight.w600))),
-        row(tr('username'), Text(_usernameNow.isEmpty ? '—' : _usernameNow, style: const TextStyle(fontWeight: FontWeight.w600))),
-        row(tr('address'), SelectableText(_usernameNow.isEmpty ? '—' : _addressNow, style: deskMonoStyle.copyWith(fontSize: 13))),
+        row(tr('address'),
+            _addressNow.isEmpty
+                ? Text(tr('no_vendor_email'), style: const TextStyle(fontSize: 13, color: DeskColors.muted))
+                : SelectableText(_addressNow, style: deskMonoStyle.copyWith(fontSize: 13))),
       ]),
       card(tr('this_computer'), [
         row(tr('server'), SelectableText((_status['api'] ?? '').toString(), style: deskMonoStyle.copyWith(fontSize: 13))),

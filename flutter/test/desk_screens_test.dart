@@ -84,19 +84,19 @@ class _FakeUser {
       case 'status':
         return {
           'ok': true, 'state': state, 'k1_built_in': false, 'device_name': "Ana's MacBook Pro", 'mail_domain': 'entrox.dev',
-          'trusted_until': state == 'untrusted' ? 0 : now + 6 * 86400, 'version': '1.5.3',
+          'trusted_until': state == 'untrusted' || state == 'pending' ? 0 : now + 6 * 86400, 'version': '1.5.3',
           'source_url': 'https://github.com/rustdesk/rustdesk',
         };
       case 'set_server':
         return {'ok': true, 'server': {'mail_domain': 'entrox.dev'}};
       case 'username_check':
-        final u = (a['username'] ?? '').toString();
-        final taken = u == 'bo.wu';
-        return {'ok': true, 'available': !taken, 'reason': taken ? 'username_taken' : '', 'domain': 'entrox.dev', 'address': '$u@entrox.dev'};
+        expect(a['username'], '', reason: 'the app only asks what an admin allocated');
+        return {'ok': true, 'domain': 'entrox.dev', 'current': named ? 'ana' : null, 'current_address': named ? 'ana@entrox.dev' : null};
       case 'enroll':
         expect(a['name'], "Ana's MacBook Pro", reason: 'the computer name from the form');
+        expect(a['username'], '', reason: 'no username step: the admin allocates the vendor email');
         state = 'untrusted';
-        return {'ok': true, 'status': 'approved', 'username': a['username'], 'address': '${a['username']}@entrox.dev'};
+        return {'ok': true, 'status': 'approved', 'username': named ? 'ana' : null, 'address': named ? 'ana@entrox.dev' : null};
       case 'verify_start':
         return {'ok': true, 'challenge_id': 'ch_1', 'channel': 'email', 'sent_to': 'a***@corp.example', 'expires_in': 300};
       case 'verify_finish':
@@ -175,10 +175,9 @@ void main() {
       expect(find.text("Ana's MacBook Pro"), findsOneWidget, reason: 'computer name prefilled');
       await _shot(tester, '${lang}_01_signup_from_link');
       await tester.enterText(find.widgetWithText(TextField, 'desk.example.com'), 'desk.entrox.dev');
-      await tester.enterText(find.widgetWithText(TextField, 'zhilin').first, 'ana');
       await _settle(tester);
-      expect(find.text('ana@entrox.dev'), findsOneWidget);
-      expect(find.text(tr('avail')), findsOneWidget);
+      expect(find.widgetWithText(TextField, 'zhilin'), findsNothing, reason: 'no username step');
+      expect(find.text('ana@entrox.dev'), findsOneWidget, reason: 'the vendor email the admin allocated, read-only');
       await _shot(tester, '${lang}_02_signup_filled');
       await tester.tap(find.text(tr('create')));
       await _settle(tester);
@@ -193,25 +192,33 @@ void main() {
       await _shot(tester, '${lang}_04_macs');
       await tester.tap(find.text(tr('settings')).first);
       await _settle(tester);
+      expect(find.text('ana@entrox.dev'), findsWidgets);
       await _shot(tester, '${lang}_05_settings');
       expect(fake.calls, containsAllInOrder(['set_server', 'username_check', 'enroll', 'verify_start', 'verify_finish', 'session', 'hosts']));
       await tester.pumpWidget(const SizedBox());
     });
   }
 
-  testWidgets('user app: someone from before chooses a username; the weekly code check', (tester) async {
+  for (final lang in ['en', 'zh']) {
+    testWidgets('user app: no vendor email yet → a note to ask the admin, no username step ($lang)', (tester) async {
+      _size(tester, 1180, 860);
+      DeskLang.current.value = lang;
+      final fake = _FakeUser()
+        ..state = 'trusted'
+        ..named = false;
+      DeskApi.roleForTest = 'operator';
+      DeskApi.fake = fake.call;
+      await tester.pumpWidget(_app(const DeskHomePage()));
+      await _settle(tester);
+      expect(find.text('mac-01'), findsOneWidget, reason: 'straight to the Macs, nothing to choose');
+      expect(find.text(tr('no_vendor_email')), findsOneWidget);
+      await _shot(tester, '${lang}_06_no_vendor_email');
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('user app: the weekly code check', (tester) async {
     _size(tester, 1180, 860);
-    final fake = _FakeUser()
-      ..state = 'trusted'
-      ..named = false;
-    DeskApi.roleForTest = 'operator';
-    DeskApi.fake = fake.call;
-    await tester.pumpWidget(_app(const DeskHomePage()));
-    await _settle(tester);
-    expect(find.text(tr('choose_title')), findsOneWidget);
-    await tester.enterText(find.byType(TextField).first, 'ana');
-    await _shot(tester, 'en_06_choose_username');
-    await tester.pumpWidget(const SizedBox());
     // seven days later: the code step again
     final again = _FakeUser()..state = 'untrusted';
     DeskApi.fake = (m, a) async {
@@ -222,6 +229,92 @@ void main() {
     await _settle(tester);
     expect(find.text(tr('verify_again')), findsOneWidget);
     await _shot(tester, 'en_07_weekly_check');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final lang in ['en', 'zh']) {
+    testWidgets('user app: no waiting screen; an admin-approval server shows a note; cancel goes back ($lang)', (tester) async {
+      _size(tester, 1180, 860);
+      DeskLang.current.value = lang;
+      var approved = false;
+      final fake = _FakeUser()..state = 'pending';
+      DeskApi.roleForTest = 'operator';
+      DeskApi.fake = (m, a) async {
+        if (m == 'enroll_status') return {'ok': true, 'status': approved ? 'approved' : 'pending'};
+        if (m == 'verify_start' && !approved) return {'ok': false, 'status': 403, 'error': 'not_approved'};
+        if (m == 'verify_start') fake.state = 'untrusted';
+        if (m == 'reset_local') fake.state = 'unenrolled';
+        return fake.call(m, a);
+      };
+      await tester.pumpWidget(_app(const DeskHomePage()));
+      await _settle(tester);
+      expect(find.text('Waiting for approval'), findsNothing);
+      expect(find.text(tr('verify_title')), findsOneWidget, reason: 'the code step, not a waiting screen');
+      expect(find.text(tr('cancel_signup')), findsOneWidget);
+      await tester.tap(find.text(tr('verify_continue')));
+      await _settle(tester);
+      expect(find.text(tr('needs_admin')), findsOneWidget);
+      await _shot(tester, '${lang}_21_code_step_server_needs_admin');
+      // the admin approves: the 10 s check sends the code by itself
+      approved = true;
+      await tester.pump(const Duration(seconds: 11));
+      await _settle(tester);
+      expect(find.text(tr('code_title')), findsOneWidget);
+      expect(find.text(tr('needs_admin')), findsNothing);
+      expect(find.text(tr('cancel_signup')), findsOneWidget, reason: 'cancel on the code box too');
+      await _shot(tester, '${lang}_22_code_box_with_cancel');
+      await tester.tap(find.text(tr('cancel_signup')));
+      await _settle(tester);
+      expect(find.text(tr('cancel_signup_title')), findsOneWidget);
+      await _shot(tester, '${lang}_23_cancel_confirm');
+      await tester.tap(find.text(tr('cancel_signup')).last);
+      await _settle(tester);
+      expect(find.text(tr('create')), findsOneWidget, reason: 'back on the sign-up form');
+      expect(DeskApi.fake, isNotNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('user app: a deleted sign-up goes back to the sign-up form with a note', (tester) async {
+    _size(tester, 1180, 860);
+    final fake = _FakeUser()..state = 'pending';
+    final calls = <String>[];
+    DeskApi.roleForTest = 'operator';
+    DeskApi.fake = (m, a) async {
+      calls.add(m);
+      if (m == 'enroll_status') {
+        fake.state = 'unenrolled'; // the Rust side forgets the sign-up on unknown_device
+        return {'ok': false, 'status': 401, 'error': 'unknown_device', 'user_message': 'gone'};
+      }
+      return fake.call(m, a);
+    };
+    await tester.pumpWidget(_app(const DeskHomePage()));
+    await _settle(tester);
+    await tester.pump(const Duration(seconds: 11));
+    await _settle(tester);
+    expect(find.text(tr('create')), findsOneWidget);
+    expect(find.text(tr('signup_gone')), findsOneWidget);
+    expect(calls, contains('reset_local'));
+    await _shot(tester, 'en_24_signup_gone');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('user app: a new sign-up link while a sign-up is unfinished starts over with it', (tester) async {
+    _size(tester, 1180, 860);
+    final fake = _FakeUser()..state = 'untrusted';
+    DeskApi.roleForTest = 'operator';
+    DeskApi.fake = (m, a) async {
+      if (m == 'reset_local') fake.state = 'unenrolled';
+      return fake.call(m, a);
+    };
+    await tester.pumpWidget(_app(const DeskHomePage()));
+    await _settle(tester);
+    expect(find.text(tr('verify_title')), findsOneWidget);
+    DeskApi.inviteLink.value = DeskInviteLink.parse('https://info.entrox.com.cn/desk/join#c=KWA9-979H&k=med-2026-12%3ANMqkbhqYLhew2ZDDAp5Xhr0tktcojg4SR8_94E9NeS0&r=abc')!;
+    await _settle(tester);
+    expect(find.text(tr('create')), findsOneWidget);
+    expect(find.text(tr('key_from_link')), findsOneWidget);
+    expect(fake.calls, contains('reset_local'));
     await tester.pumpWidget(const SizedBox());
   });
 

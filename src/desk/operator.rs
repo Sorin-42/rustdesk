@@ -276,6 +276,11 @@ fn call(method: &str, path: &str, body: Option<&Value>, who: &str, bearer: Optio
         if error == "revoked" {
             wipe(); // UI-06: credential and key wiped
         }
+        // This computer's device is gone on the server (its person or the device was deleted):
+        // nothing to wait for or verify, so forget the sign-up and go back to the sign-up screen.
+        if error == "unknown_device" && who.starts_with("dev_") {
+            wipe();
+        }
         if error == "clock_skew" {
             return Err(ApiErr { status, error, message: "Your computer's clock is off. Fix it and try again. / 请检查系统时间。".into(), body: v });
         }
@@ -364,7 +369,12 @@ pub fn set_username(username: &str) -> Result<Value, ApiErr> {
 
 pub fn enroll_status() -> Result<Value, ApiErr> {
     let st = load_state();
-    let v = call("GET", &format!("/v1/enroll/{}", st.enroll_id), None, &st.device_id, None)?;
+    let v = call("GET", &format!("/v1/enroll/{}", st.enroll_id), None, &st.device_id, None).map_err(|e| {
+        if e.error == "unknown_enrollment" {
+            wipe();
+        }
+        e
+    })?;
     if v["status"] == "denied" {
         wipe();
     }
@@ -501,6 +511,12 @@ pub fn user_message(e: &ApiErr) -> String {
         "username_set" => format!("You already have the username {}. / 你已有用户名 {}。", e.body["current"].as_str().unwrap_or(""), e.body["current"].as_str().unwrap_or("")),
         "bad_invite" => "That invite code is expired, used or mistyped. / 邀请码已过期、已使用或输入有误。".into(),
         "expired" | "untrusted" | "unknown" => format!("Verify this computer with a new code ({app} home screen). / 请在 {app} 首页重新验证。"),
+        "unknown_device" | "unknown_enrollment" | "denied" => "This sign-up no longer exists on the server. Sign up again with a new invite. / 此注册在服务器上已不存在，请用新的邀请重新注册。".into(),
+        "not_approved" => "This server still needs an admin to approve sign-ups. You can send the code once it's approved. / 此服务器仍需管理员批准注册，批准后即可发送验证码。".into(),
+        "rate_limited" => {
+            let min = (e.body["retry_after"].as_i64().unwrap_or(3600).max(60) + 59) / 60;
+            format!("Too many codes for now. Try again in {min} min. / 发送次数过多，请 {min} 分钟后再试。")
+        }
         "revoked" | "lockdown" => format!("This computer was removed from {app}. / 此电脑已被移出 {app}。"),
         _ => format!("{app}: {} {}", e.error, e.message).trim().to_owned(),
     }
