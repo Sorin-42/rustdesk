@@ -162,84 +162,69 @@ pub fn sha256_hex(data: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    // Fixtures made once with a throwaway minisign key (its secret key was not kept), so the tests
+    // need no signing crate: `minisign -S -m manifest.json -t "app 1.5.3"`.
     const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-
-    fn manifest(build: u64) -> String {
-        format!(
-            r#"{{"version":"0.1.1","released":"2026-12-08T00:00:00Z","host":{{"macos":{{"url":"https://x/h.pkg","sha256":"{SHA}"}}}},"app":{{"version":"1.5.3","build":{build},"released":"2026-12-08T01:30:00Z","macos-arm64":{{"url":"EntroDesk.dmg","sha256":"{SHA}","size":1234}},"windows-x64":{{"url":"https://dl.example.com/EntroDesk.exe","sha256":"{}","size":99}}}}}}"#,
-            SHA.to_uppercase()
-        )
-    }
-
-    fn sign(kp: &minisign::KeyPair, data: &[u8]) -> String {
-        minisign::sign(Some(&kp.pk), &kp.sk, data, Some("app 1.5.3"), None).unwrap().into_string()
-    }
+    const PK: &str = "RWSyc/HVl8SSAYT5eH3/WuoxwXPkHATbEku07qCU6d8/td2d8bHK8lLv";
+    const OTHER_PK: &str = "RWTlBwodiJYeSfiA37KcfnZwV482dBnvnFDSSW6lGjvJFfwrWnSbQuG3";
+    const MANIFEST: &str = r#"{"version":"0.1.1","released":"2026-12-08T00:00:00Z","host":{"macos":{"url":"https://x/h.pkg","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},"app":{"version":"1.5.3","build":202612080130,"released":"2026-12-08T01:30:00Z","macos-arm64":{"url":"EntroDesk.dmg","sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":1234},"windows-x64":{"url":"https://dl.example.com/EntroDesk.exe","sha256":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","size":99}}}"#;
+    const MANIFEST_SIG: &str = "untrusted comment: signature from rsign secret key\nRUSyc/HVl8SSAYZcndn/uX0HjGWUk1qSig0qEe+ThiNA87IX1aYwDNXrqb5lT05FVDLkjE5nHyVQyioYYeQcV2QhtLs34uwmQgU=\ntrusted comment: app 1.5.3\nGmIxtahAhB+8+bhBj7oFe2LvyCBbiDc9ej+VFwIHEvC5QOnI3pfcIGFB0qyQrXRnf3D4fVz/A6BxD+936wGZBQ==\n";
+    const HOST_ONLY: &str = r#"{"version":"0.1.1","host":{"macos":{"url":"https://x/h.pkg","sha256":"ab"}}}"#;
+    const HOST_ONLY_SIG: &str = "untrusted comment: signature from rsign secret key\nRUSyc/HVl8SSAb3J6PDBheqBn1IpXA6oEkJd5zSJAZ+xuzss8iQw3/MNWWFahTDND/Y/SvVFUF17LklhUegIG+f6sdnnh8SV9wg=\ntrusted comment: host only\n485ww3ZShYuXYgpsp74NtsxxHALGNO/+l5vpb7K5JNnLq0zZrmHqoH5aXaSlgOIWIwrfYkCF2nF/kByjpkCPAw==\n";
+    const BUILD: u64 = 202612080130;
 
     #[test]
     fn good_signature_newer_build() {
-        let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
-        let m = manifest(202612080130);
-        let sig = sign(&kp, m.as_bytes());
-        let pk = kp.pk.to_base64();
-        let r = check(m.as_bytes(), &sig, &pk, "macos-arm64", 202612010000).unwrap().unwrap();
-        assert_eq!(r.build, 202612080130);
+        let m = MANIFEST.as_bytes();
+        let r = check(m, MANIFEST_SIG, PK, "macos-arm64", 202612010000).unwrap().unwrap();
+        assert_eq!(r.build, BUILD);
         assert_eq!(r.version, "1.5.3");
         assert_eq!(r.artifact, Artifact { url: "EntroDesk.dmg".into(), sha256: SHA.into(), size: 1234 });
-        let w = check(m.as_bytes(), &sig, &pk, "windows-x64", 1).unwrap().unwrap();
+        let w = check(m, MANIFEST_SIG, PK, "windows-x64", 1).unwrap().unwrap();
         assert_eq!(w.artifact.sha256, SHA, "hash is lower-cased");
         // the whole minisign.pub file works as well as the bare key line
-        let file = format!("untrusted comment: minisign public key\n{pk}\n");
-        assert!(check(m.as_bytes(), &sig, &file, "macos-arm64", 1).unwrap().is_some());
+        let file = format!("untrusted comment: minisign public key\n{PK}\n");
+        assert!(check(m, MANIFEST_SIG, &file, "macos-arm64", 1).unwrap().is_some());
     }
 
     #[test]
     fn older_or_equal_build_is_up_to_date() {
-        let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
-        let m = manifest(202612080130);
-        let sig = sign(&kp, m.as_bytes());
-        let pk = kp.pk.to_base64();
-        assert_eq!(check(m.as_bytes(), &sig, &pk, "macos-arm64", 202612080130).unwrap(), None);
-        assert_eq!(check(m.as_bytes(), &sig, &pk, "macos-arm64", 202612090000).unwrap(), None);
+        let m = MANIFEST.as_bytes();
+        assert_eq!(check(m, MANIFEST_SIG, PK, "macos-arm64", BUILD).unwrap(), None);
+        assert_eq!(check(m, MANIFEST_SIG, PK, "macos-arm64", BUILD + 1).unwrap(), None);
     }
 
     #[test]
     fn tampered_manifest_is_refused() {
-        let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
-        let m = manifest(202612080130);
-        let sig = sign(&kp, m.as_bytes());
-        let bad = m.replace("EntroDesk.dmg", "Evil.dmg");
-        assert!(check(bad.as_bytes(), &sig, &kp.pk.to_base64(), "macos-arm64", 1).is_err());
-        let bad = m.replace("202612080130", "202612080131");
-        assert!(check(bad.as_bytes(), &sig, &kp.pk.to_base64(), "macos-arm64", 1).is_err());
-        // a mangled signature file
-        assert!(check(m.as_bytes(), "not a signature", &kp.pk.to_base64(), "macos-arm64", 1).is_err());
+        let bad = MANIFEST.replace("EntroDesk.dmg", "Evil.dmg");
+        assert!(check(bad.as_bytes(), MANIFEST_SIG, PK, "macos-arm64", 1).is_err());
+        let bad = MANIFEST.replace("202612080130", "202612080131");
+        assert!(check(bad.as_bytes(), MANIFEST_SIG, PK, "macos-arm64", 1).is_err());
+        // a mangled signature file, or the trusted comment changed
+        assert!(check(MANIFEST.as_bytes(), "not a signature", PK, "macos-arm64", 1).is_err());
+        let sig = MANIFEST_SIG.replace("trusted comment: app 1.5.3", "trusted comment: app 9.9.9");
+        assert!(check(MANIFEST.as_bytes(), &sig, PK, "macos-arm64", 1).is_err());
     }
 
     #[test]
     fn other_key_is_refused() {
-        let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
-        let other = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
-        let m = manifest(202612080130);
-        let sig = sign(&kp, m.as_bytes());
-        assert!(check(m.as_bytes(), &sig, &other.pk.to_base64(), "macos-arm64", 1).is_err());
-        assert!(check(m.as_bytes(), &sig, "", "macos-arm64", 1).is_err());
+        assert!(check(MANIFEST.as_bytes(), MANIFEST_SIG, OTHER_PK, "macos-arm64", 1).is_err());
+        assert!(check(MANIFEST.as_bytes(), MANIFEST_SIG, "", "macos-arm64", 1).is_err());
+        // minisign 2.x post-quantum (SLH-DSA) public keys are not supported
+        let sl = "U0z+bP3An/MI3BYDY/ZOQAJCy6qXRUUTZ4dhUK1b5ahX9AiJikybznZZ";
+        assert!(check(MANIFEST.as_bytes(), MANIFEST_SIG, sl, "macos-arm64", 1).is_err());
     }
 
     #[test]
     fn missing_platform_or_section() {
-        let kp = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
-        let m = manifest(202612080130);
-        let sig = sign(&kp, m.as_bytes());
-        let e = check(m.as_bytes(), &sig, &kp.pk.to_base64(), "macos-x64", 1).unwrap_err();
+        let e = check(MANIFEST.as_bytes(), MANIFEST_SIG, PK, "macos-x64", 1).unwrap_err();
         assert!(e.contains("macos-x64"), "{e}");
-        let host_only = br#"{"version":"0.1.1","host":{"macos":{"url":"https://x/h.pkg","sha256":"ab"}}}"#;
-        let sig = sign(&kp, host_only);
-        assert!(check(host_only, &sig, &kp.pk.to_base64(), "macos-arm64", 1).unwrap_err().contains("no app section"));
+        assert!(check(HOST_ONLY.as_bytes(), HOST_ONLY_SIG, PK, "macos-arm64", 1).unwrap_err().contains("no app section"));
     }
 
     #[test]
     fn bad_fields() {
-        let v: Value = serde_json::from_str(&manifest(5)).unwrap();
+        let v: Value = serde_json::from_str(MANIFEST).unwrap();
         let mut b = v.clone();
         b["app"]["macos-arm64"]["sha256"] = "abc".into();
         assert!(app_release(&b, "macos-arm64").is_err());
@@ -251,7 +236,7 @@ mod tests {
         assert!(app_release(&b, "macos-arm64").is_err());
         let mut b = v.clone();
         b["app"]["build"] = "202612080130".into();
-        assert_eq!(app_release(&b, "macos-arm64").unwrap().build, 202612080130);
+        assert_eq!(app_release(&b, "macos-arm64").unwrap().build, BUILD);
         let mut b = v;
         b["app"]["build"] = Value::Null;
         assert!(app_release(&b, "macos-arm64").is_err());

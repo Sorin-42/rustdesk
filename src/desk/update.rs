@@ -197,10 +197,12 @@ pub fn start() {
 
 fn run() {
     after_restart();
-    match install(false) {
-        Ok(v) if v["quitting"] == true => return,
-        Ok(_) => {}
-        Err(e) => log::info!("Desk update: staged build not installed at start: {e}"),
+    if load().staged.is_some() {
+        match install(false) {
+            Ok(v) if v["quitting"] == true => return,
+            Ok(_) => {}
+            Err(e) => log::info!("Desk update: staged build not installed at start: {e}"),
+        }
     }
     let mut wait = FIRST_CHECK;
     loop {
