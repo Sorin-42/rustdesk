@@ -148,8 +148,9 @@ jobs:
           name = sys.argv[1]
           p = "flutter/windows/runner/Runner.rc"
           s = open(p, encoding="utf-8").read()
+          copyright = "Copyright © 2026 EntroX. Based on RustDesk (AGPL-3.0)."
           for key, val in {"CompanyName": "EntroX", "FileDescription": name, "ProductName": name,
-                           "LegalCopyright": f"{name}, based on RustDesk (AGPL-3.0). Copyright (C) 2026 Purslane Tech Pte. Ltd."}.items():
+                           "LegalCopyright": copyright}.items():
               s, n = re.subn(rf'(VALUE "{key}", )"[^"]*"', rf'\g<1>"{val}"', s)
               assert n == 1, key
           open(p, "w", encoding="utf-8").write(s)
@@ -159,6 +160,14 @@ jobs:
           s = s.replace('ProductName = "RustDesk"', f'ProductName = "{name}"')
           s = s.replace('FileDescription = "RustDesk Remote Desktop"', f'FileDescription = "{name}"')
           open(p, "w", encoding="utf-8").write(s)
+          # File properties of rustdesk.exe / librustdesk.dll / the packer: EntroX, not upstream's company
+          for p in ["Cargo.toml", "libs/portable/Cargo.toml"]:
+              s = open(p, encoding="utf-8").read()
+              s, n = re.subn(r'^LegalCopyright = ".*"$', f'LegalCopyright = "{copyright}"\nCompanyName = "EntroX"', s, flags=re.M)
+              assert n == 1, p
+              s = s.replace('ProductName = "RustDesk"', f'ProductName = "{name}"')
+              s = s.replace('FileDescription = "RustDesk Remote Desktop"', f'FileDescription = "{name}"')
+              open(p, "w", encoding="utf-8").write(s)
           PY
           git diff --stat
 

@@ -211,6 +211,8 @@ def sub(path, pattern, repl, min_count=1):
         open(path, "w").write(t)
 sub("flutter/macos/Runner/Configs/AppInfo.xcconfig", r"^PRODUCT_NAME = .*$", f"PRODUCT_NAME = {name}")
 sub("flutter/macos/Runner/Configs/AppInfo.xcconfig", r"^PRODUCT_BUNDLE_IDENTIFIER = .*$", f"PRODUCT_BUNDLE_IDENTIFIER = {bid}")
+# Get Info / About shows NSHumanReadableCopyright = $(PRODUCT_COPYRIGHT): EntroX, crediting RustDesk
+sub("flutter/macos/Runner/Configs/AppInfo.xcconfig", r"^PRODUCT_COPYRIGHT = .*$", "PRODUCT_COPYRIGHT = Copyright © 2026 EntroX. Based on RustDesk (AGPL-3.0).")
 sub("flutter/macos/Runner.xcodeproj/project.pbxproj", r"PRODUCT_BUNDLE_IDENTIFIER = [^;]*;", f"PRODUCT_BUNDLE_IDENTIFIER = {bid};", 3)
 # URL scheme = the lower-case app name, as Rust's get_uri_prefix() expects. The host app also
 # answers <app>-host:// (entrodesk-host://enroll?c=CODE, the admin site's "Open in EntroDesk Host").
