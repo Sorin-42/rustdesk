@@ -6,9 +6,13 @@
 //! ```json
 //! {"version": "<host pkg version>", "released": "…", "host": {"macos": {…}},
 //!  "app": {"version": "1.5.3", "build": 202612080130, "released": "2026-12-08T01:30:00Z",
-//!          "macos-arm64": {"url": "https://…/EntroDesk-1.5.3-macos-arm64.dmg", "sha256": "…", "size": 123},
-//!          "windows-x64": {"url": "…", "sha256": "…", "size": 123}}}
+//!          "macos-arm64": {"url": "https://…/EntroDesk-1.5.3-macos-arm64.dmg", "sha256": "…", "size": 123, "build": 202612090900},
+//!          "windows-x64": {"url": "…", "sha256": "…", "size": 123, "build": 202612080130}}}
 //! ```
+//!
+//! Each platform ships on its own: a platform entry's `build` is that package's stamp. The shared
+//! `app.build` (all that apps up to 202612082031 read) is the lowest platform build, so an older
+//! app never sees a build it can't get for its own platform.
 //!
 //! Every build of the app reports the same upstream version, so updates compare the build stamp
 //! (`DESK_APP_BUILD`, compiled in; `date -u +%Y%m%d%H%M`). The server only tells the app where the
@@ -77,14 +81,15 @@ fn is_hex64(s: &str) -> bool {
 pub fn app_release(manifest: &Value, platform: &str) -> Result<AppRelease, String> {
     let app = manifest.get("app").filter(|v| v.is_object()).ok_or("manifest has no app section")?;
     // the build may be written as a number or as a string of digits
-    let build = match &app["build"] {
+    let num = |v: &Value| match v {
         Value::Number(n) => n.as_u64(),
         Value::String(s) => s.trim().parse().ok(),
         _ => None,
     }
-    .filter(|b| *b > 0)
-    .ok_or("manifest: app.build")?;
+    .filter(|b| *b > 0);
     let entry = app.get(platform).filter(|v| v.is_object()).ok_or_else(|| format!("no app package for {platform}"))?;
+    // this platform's own build; manifests from before per-platform releases have only app.build
+    let build = num(&entry["build"]).or_else(|| num(&app["build"])).ok_or("manifest: app.build")?;
     let url = entry["url"].as_str().map(str::trim).filter(|u| !u.is_empty()).ok_or("manifest: url")?;
     let sha256 = entry["sha256"].as_str().map(|s| s.trim().to_ascii_lowercase()).filter(|s| is_hex64(s)).ok_or("manifest: sha256")?;
     let size = entry["size"].as_u64().filter(|s| *s > 0 && *s <= MAX_SIZE).ok_or("manifest: size")?;
@@ -267,5 +272,20 @@ mod tests {
     fn pubkey_forms() {
         assert_eq!(pubkey_line("RWQabc"), "RWQabc");
         assert_eq!(pubkey_line("untrusted comment: minisign public key 1234\nRWQabc\n"), "RWQabc");
+    }
+
+    #[test]
+    fn each_platform_has_its_own_build() {
+        let mut m: Value = serde_json::from_str(MANIFEST).unwrap();
+        m["app"]["macos-arm64"]["build"] = 202612090900u64.into();
+        // the Mac reads its own entry's build; Windows (no build in its entry) the shared one
+        assert_eq!(app_release(&m, "macos-arm64").unwrap().build, 202612090900);
+        assert_eq!(app_release(&m, "windows-x64").unwrap().build, 202612080130);
+        m["app"]["windows-x64"]["build"] = "202612081200".into();
+        assert_eq!(app_release(&m, "windows-x64").unwrap().build, 202612081200);
+        // no build anywhere: refused
+        m["app"]["build"] = Value::Null;
+        m["app"]["windows-x64"]["build"] = Value::Null;
+        assert!(app_release(&m, "windows-x64").is_err());
     }
 }
