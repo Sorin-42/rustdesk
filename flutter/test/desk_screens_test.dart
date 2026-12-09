@@ -75,6 +75,8 @@ void _size(WidgetTester tester, double w, double h) {
 class _FakeUser {
   String state = 'unenrolled';
   bool named = true;
+  int checks = 0;
+  bool newer = false;
   final calls = <String>[];
   final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
@@ -86,6 +88,15 @@ class _FakeUser {
           'ok': true, 'state': state, 'k1_built_in': false, 'device_name': "Ana's MacBook Pro", 'mail_domain': 'entrox.dev',
           'trusted_until': state == 'untrusted' || state == 'pending' ? 0 : now + 6 * 86400, 'version': '1.5.3',
           'source_url': 'https://github.com/rustdesk/rustdesk',
+        };
+      case 'update_status':
+      case 'update_check':
+        if (m == 'update_check') checks++;
+        final found = newer && checks > 0;
+        return {
+          'ok': true, 'enabled': true, 'version': '1.5.3', 'build': 202612082031, 'checking': false, 'downloading': false,
+          'last_check': checks, 'error': '', 'ready': found, 'ready_version': found ? '1.5.3' : null, 'ready_build': found ? 202612090900 : null,
+          'available': found ? {'version': '1.5.3', 'build': 202612090900} : null,
         };
       case 'set_server':
         return {'ok': true, 'server': {'mail_domain': 'entrox.dev'}};
@@ -213,6 +224,35 @@ void main() {
       expect(find.text('mac-01'), findsOneWidget, reason: 'straight to the Macs, nothing to choose');
       expect(find.text(tr('no_vendor_email')), findsOneWidget);
       await _shot(tester, '${lang}_06_no_vendor_email');
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  for (final lang in ['en', 'zh']) {
+    testWidgets('user app: Settings → Check for updates says what it found ($lang)', (tester) async {
+      _size(tester, 1180, 860);
+      DeskLang.current.value = lang;
+      final fake = _FakeUser()..state = 'trusted';
+      DeskApi.roleForTest = 'operator';
+      DeskApi.fake = fake.call;
+      await tester.pumpWidget(_app(const DeskHomePage()));
+      await _settle(tester);
+      await tester.tap(find.text(tr('settings')).first);
+      await _settle(tester);
+      expect(find.textContaining('202612082031'), findsOneWidget, reason: 'the build this is');
+      final check = lang == 'zh' ? '检查更新' : 'Check for updates';
+      await tester.tap(find.text(check));
+      await _settle(tester);
+      expect(fake.calls, contains('update_check'));
+      expect(find.text(lang == 'zh' ? '已是最新版本。' : 'Up to date.'), findsOneWidget);
+      await _shot(tester, '${lang}_09_check_updates');
+      // a newer build on the feed: found, then "Restart to update" right there
+      fake.newer = true;
+      await tester.tap(find.text(check));
+      await _settle(tester);
+      expect(find.text(lang == 'zh' ? '新版本 202612090900 已准备好。' : 'Build 202612090900 is ready.'), findsOneWidget);
+      expect(find.text(lang == 'zh' ? '重启并更新' : 'Restart to update'), findsWidgets);
+      await _shot(tester, '${lang}_10_update_ready');
       await tester.pumpWidget(const SizedBox());
     });
   }

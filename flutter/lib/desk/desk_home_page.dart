@@ -951,7 +951,9 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
       ]),
       card(tr('about'), [
         Text('$deskAppName · ${tr('version', {'v': (_status['version'] ?? '').toString()})}', style: const TextStyle(fontSize: 13)),
-        const SizedBox(height: 6),
+        const SizedBox(height: 10),
+        const DeskUpdateCheck(),
+        const SizedBox(height: 10),
         _credit(onDark: false),
       ]),
     ]);

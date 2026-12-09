@@ -50,6 +50,14 @@ const Map<String, String> _en = {
   'restart': 'Restart to update',
   'retry': 'Try again',
   'restarting': 'Restarting…',
+  'check': 'Check for updates',
+  'checking': 'Checking…',
+  'build': 'Build {build}',
+  'up_to_date': 'Up to date.',
+  'downloading': 'Build {build} found. Downloading…',
+  'ready_short': 'Build {build} is ready.',
+  'check_failed': 'Couldn\'t check for updates: {error}',
+  'off': 'This build has no automatic updates.',
 };
 
 const Map<String, String> _zh = {
@@ -61,6 +69,14 @@ const Map<String, String> _zh = {
   'restart': '重启并更新',
   'retry': '再试一次',
   'restarting': '正在重启…',
+  'check': '检查更新',
+  'checking': '正在检查…',
+  'build': '版本号 {build}',
+  'up_to_date': '已是最新版本。',
+  'downloading': '发现新版本 {build}，正在下载…',
+  'ready_short': '新版本 {build} 已准备好。',
+  'check_failed': '无法检查更新：{error}',
+  'off': '此版本不支持自动更新。',
 };
 
 String _t(String key, [Map<String, Object?> args = const {}]) {
@@ -178,5 +194,90 @@ class _DeskUpdateBannerState extends State<DeskUpdateBanner> {
         ]),
       ),
     );
+  }
+}
+
+/// Settings → About: the build this is, and "Check for updates" that checks now and says what it found.
+class DeskUpdateCheck extends StatefulWidget {
+  const DeskUpdateCheck({Key? key}) : super(key: key);
+  @override
+  State<DeskUpdateCheck> createState() => _DeskUpdateCheckState();
+}
+
+class _DeskUpdateCheckState extends State<DeskUpdateCheck> {
+  bool _busy = false;
+  bool _asked = false;
+
+  Future<void> _check() async {
+    setState(() {
+      _busy = true;
+      _asked = true;
+    });
+    final before = (DeskUpdate.state.value['last_check'] ?? 0) as num;
+    final r = await DeskUpdate.check();
+    // the check runs on the updater thread: wait for it to finish (or download), at most a minute
+    if (r.ok && r['enabled'] != false) {
+      for (var i = 0; i < 60 && mounted; i++) {
+        final s = DeskUpdate.state.value;
+        if (s['checking'] != true && ((s['last_check'] ?? 0) as num) > before) break;
+        await Future.delayed(const Duration(seconds: 1));
+        await DeskUpdate.refresh();
+      }
+    }
+    if (mounted) setState(() => _busy = false);
+  }
+
+  Future<void> _install() async {
+    setState(() => _busy = true);
+    final r = await DeskUpdate.install();
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (!(r.ok && r['quitting'] == true)) DeskUpdate.refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<String>(
+        valueListenable: DeskLang.current,
+        builder: (_, __, ___) => ValueListenableBuilder<Map<String, dynamic>>(
+          valueListenable: DeskUpdate.state,
+          builder: (context, s, _) => _body(s),
+        ),
+      );
+
+  Widget _body(Map<String, dynamic> s) {
+    final on = s['enabled'] == true;
+    final build = (s['build'] ?? '').toString();
+    final ready = s['ready'] == true;
+    final available = s['available'] is Map ? s['available'] as Map : null;
+    final error = (s['error'] ?? '').toString();
+    String note = '';
+    Color color = DeskColors.muted;
+    if (!on && s.isNotEmpty) {
+      note = _t('off');
+    } else if (_busy && s['downloading'] != true) {
+      note = _t('checking');
+    } else if (ready) {
+      note = _t('ready_short', {'build': s['ready_build']});
+      color = DeskColors.ink;
+    } else if (s['downloading'] == true || (available != null && error.isEmpty)) {
+      note = _t('downloading', {'build': available?['build'] ?? ''});
+    } else if (_asked && error.isNotEmpty) {
+      note = _t('check_failed', {'error': error});
+      color = DeskColors.red;
+    } else if (_asked) {
+      note = _t('up_to_date');
+      color = DeskColors.greenText;
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      if (build.isNotEmpty && build != '0') Text(_t('build', {'build': build}), style: deskMonoStyle.copyWith(fontSize: 12, color: DeskColors.muted)),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        if (ready)
+          DeskButton(s['failed'] == true ? _t('retry') : _t('restart'), busy: _busy, onPressed: _install)
+        else
+          DeskButton(_t('check'), primary: false, busy: _busy, onPressed: on ? _check : null),
+        if (note.isNotEmpty) Text(note, style: TextStyle(fontSize: 13, color: color)),
+      ]),
+    ]);
   }
 }
