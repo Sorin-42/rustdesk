@@ -163,6 +163,13 @@ pub fn core_main() -> Option<CoreMainAction> {
         args.retain(|arg| arg != "--install");
         flutter_args.retain(|arg| arg != "--install");
     }
+    // Desk: the user app only connects out. It never runs a server, tray or service, even if an
+    // older install left a launchd job that starts it that way (each would add a menu-bar icon).
+    #[cfg(target_os = "macos")]
+    if crate::desk::is_operator() && args.first().is_some_and(|a| crate::desk::operator::not_for_user_app(a)) {
+        log::warn!("Desk: the user app doesn't run {}; exiting", args[0]);
+        return None;
+    }
     if args.len() > 0 {
         if args[0] == "--version" {
             println!("{}", crate::VERSION);

@@ -564,3 +564,21 @@ pub fn call_json(method: &str, args: &str) -> String {
         }
     }
 }
+
+/// Process kinds the user app refuses on macOS: they serve this computer to others.
+pub fn not_for_user_app(arg: &str) -> bool {
+    matches!(arg, "--server" | "--tray" | "--service" | "--install-service")
+}
+
+#[cfg(test)]
+mod user_app_tests {
+    #[test]
+    fn the_user_app_runs_no_server() {
+        for a in ["--server", "--tray", "--service", "--install-service"] {
+            assert!(super::not_for_user_app(a), "{a}");
+        }
+        for a in ["", "--connect", "--cm", "--version"] {
+            assert!(!super::not_for_user_app(a), "{a}");
+        }
+    }
+}
