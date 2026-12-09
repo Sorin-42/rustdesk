@@ -95,6 +95,9 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
     // finished (no code entered yet) is dropped for the new link.
     if (_phase != _Phase.unenrolled) {
       if (!_signupUnfinished) return;
+      // A link must never wipe a sign-up on its own: the person confirms first.
+      if (!await _confirmCancelSignup()) return;
+      if (!mounted) return;
       await DeskApi.resetLocal();
       await _refresh();
       if (!mounted || _phase != _Phase.unenrolled) return;
@@ -109,7 +112,8 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
       }
       _fromLink = true;
     });
-    _scheduleCheck();
+    // No server check here: a link only fills in the form. Nothing is contacted or saved until
+    // the person edits a field or presses the button.
   }
 
   void _onInviteChanged() {
@@ -168,6 +172,11 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
   }
 
   Future<void> _startOver() async {
+    if (!await _confirmCancelSignup()) return;
+    await _run(() => _backToSignup(''));
+  }
+
+  Future<bool> _confirmCancelSignup() async {
     final yes = await showDialog<bool>(
         context: context,
         builder: (c) => Theme(
@@ -182,8 +191,7 @@ class _DeskHomePageState extends State<DeskHomePage> with AutomaticKeepAliveClie
                 ],
               ),
             ));
-    if (yes != true) return;
-    await _run(() => _backToSignup(''));
+    return yes == true;
   }
 
   String get _usernameNow => (_status['username'] ?? '').toString();

@@ -2263,6 +2263,17 @@ bool handleUriLink({List<String>? cmdArgs, Uri? uri, String? uriString}) {
     windowOnTop(null);
     return true;
   }
+  // Desk Gateway: the only links these apps follow are the sign-up / Mac setup links above.
+  // Any other app link (…://connect/<id>, …://file-transfer/<id>, …) would open a session in
+  // one click from a web page, so it is dropped. Command-line flags (--connect …) still work.
+  if ((DeskApi.isOperator || DeskApi.isHost) &&
+      deskUri != null &&
+      deskUri.scheme.isNotEmpty &&
+      !(cmdArgs != null && cmdArgs.isNotEmpty && cmdArgs.first.startsWith('-'))) {
+    debugPrint('Desk: ignored app link ${deskUri.scheme}://${deskUri.host}');
+    windowOnTop(null);
+    return true;
+  }
   List<String>? args;
   if (cmdArgs != null && cmdArgs.isNotEmpty) {
     args = cmdArgs;

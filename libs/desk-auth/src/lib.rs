@@ -223,6 +223,11 @@ impl Ticket {
         if t.jti.is_empty() || t.sub.is_empty() {
             return Err(Error::Claim("jti/sub"));
         }
+        // The Mac names files after `jti` (sessions/<jti>.json, terminate/<jti>): keep it a plain
+        // name so even a buggy mediator can't point it at another file.
+        if t.jti.len() > 128 || !t.jti.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+            return Err(Error::Claim("jti"));
+        }
         Ok(t)
     }
 

@@ -351,11 +351,25 @@ void main() {
     await tester.pumpWidget(_app(const DeskHomePage()));
     await _settle(tester);
     expect(find.text(tr('verify_title')), findsOneWidget);
-    DeskApi.inviteLink.value = DeskInviteLink.parse('https://info.entrox.com.cn/desk/join#c=KWA9-979H&k=med-2026-12%3ANMqkbhqYLhew2ZDDAp5Xhr0tktcojg4SR8_94E9NeS0&r=abc')!;
+    final link = 'https://info.entrox.com.cn/desk/join#c=KWA9-979H&k=med-2026-12%3ANMqkbhqYLhew2ZDDAp5Xhr0tktcojg4SR8_94E9NeS0&r=abc';
+    // The link alone wipes nothing: the person is asked, and "Cancel" keeps the sign-up.
+    DeskApi.inviteLink.value = DeskInviteLink.parse(link)!;
+    await _settle(tester);
+    expect(find.text(tr('cancel_signup_title')), findsOneWidget);
+    expect(fake.calls, isNot(contains('reset_local')));
+    await tester.tap(find.text(tr('cancel')).last);
+    await _settle(tester);
+    expect(find.text(tr('verify_title')), findsOneWidget);
+    expect(fake.calls, isNot(contains('reset_local')));
+    // Confirmed: starts over with the link's values, and contacts no server until asked.
+    DeskApi.inviteLink.value = DeskInviteLink.parse(link)!;
+    await _settle(tester);
+    await tester.tap(find.text(tr('cancel_signup')).last);
     await _settle(tester);
     expect(find.text(tr('create')), findsOneWidget);
     expect(find.text(tr('key_from_link')), findsOneWidget);
     expect(fake.calls, contains('reset_local'));
+    expect(fake.calls, isNot(contains('set_server')));
     await tester.pumpWidget(const SizedBox());
   });
 

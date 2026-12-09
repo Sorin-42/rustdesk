@@ -433,6 +433,11 @@ impl Client {
         (i32, String),
         bool,
     )> {
+        // Desk Gateway: the host Mac only ever accepts sessions; it never connects out, not
+        // even to switch sides back.
+        if crate::desk::is_host() {
+            bail!("Incoming only mode");
+        }
         if config::is_incoming_only() && !is_switch_sides_back(conn_type, &interface).await {
             bail!("Incoming only mode");
         }

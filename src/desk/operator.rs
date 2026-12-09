@@ -144,6 +144,27 @@ fn normalize_url(u: &str) -> String {
     }
 }
 
+/// Plain http is accepted only for a server on this computer or the local network (the dev
+/// stack); everywhere else the address must be https. Answers are K1-signed either way, so this
+/// is about privacy, not trust.
+fn local_http(base: &str) -> bool {
+    let rest = base.trim_start_matches("http://");
+    let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = if let Some(h) = auth.strip_prefix('[') {
+        h.split(']').next().unwrap_or("")
+    } else {
+        auth.rsplit_once(':').map(|(h, _)| h).unwrap_or(auth)
+    };
+    if host.eq_ignore_ascii_case("localhost") || host.to_ascii_lowercase().ends_with(".local") {
+        return true;
+    }
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        Ok(std::net::IpAddr::V6(ip)) => ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00,
+        Err(_) => false,
+    }
+}
+
 /// `GET {base}/v1/config`: where hbbs/hbbr are, their key, the update feed, and the mediator's
 /// own canonical address. Accepted only with a valid K1 signature over our fresh nonce, so a
 /// mistyped or hostile address can't hand the app a fake server.
@@ -203,6 +224,17 @@ pub fn set_server(url: &str, key: &str) -> Result<Value, ApiErr> {
     let entered = if super::k1_built_in().is_some() || key.trim().is_empty() { String::new() } else { normalize_key(key) };
     if super::k1_built_in().is_none() && !key.trim().is_empty() && entered.is_empty() {
         return Err(ApiErr::local("bad_key", "that isn't a server public key"));
+    }
+    if base.starts_with("http://") && !local_http(&base) {
+        return Err(ApiErr::local("bad_url", "the server address must start with https://"));
+    }
+    // Once this computer is signed up, the server key it trusts is fixed: a new address must
+    // answer with the same key (the build's own, or the one saved at sign-up).
+    if !entered.is_empty() && !load_state().device_id.is_empty() {
+        let saved = hbb_common::config::LocalConfig::get_option(super::K1_OPTION);
+        if !saved.is_empty() && saved != entered {
+            return Err(ApiErr::local("bad_key", "this computer is signed up with another server key; cancel the sign-up first"));
+        }
     }
     let keys = if entered.is_empty() {
         super::k1().ok_or_else(|| ApiErr::local("no_key", "enter your server's public key"))?
@@ -569,6 +601,19 @@ pub fn call_json(method: &str, args: &str) -> String {
 /// Process kinds the user app refuses on macOS: they serve this computer to others.
 pub fn not_for_user_app(arg: &str) -> bool {
     matches!(arg, "--server" | "--tray" | "--service" | "--install-service")
+}
+
+#[cfg(test)]
+mod url_tests {
+    #[test]
+    fn plain_http_only_on_the_local_network() {
+        for u in ["http://localhost:8080", "http://127.0.0.1", "http://10.139.138.177:8443/x", "http://192.168.1.5", "http://[::1]:80", "http://mac.local"] {
+            assert!(super::local_http(u), "{u}");
+        }
+        for u in ["http://example.com", "http://34.177.96.22", "http://evil.com:80/@10.0.0.1", "http://10.0.0.1.evil.com"] {
+            assert!(!super::local_http(u), "{u}");
+        }
+    }
 }
 
 #[cfg(test)]

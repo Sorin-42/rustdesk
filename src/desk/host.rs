@@ -272,9 +272,14 @@ pub fn check_file_action(t: &Ticket, fa: &FileAction) -> Result<(), String> {
             if !inside_roots(&r.path) {
                 return deny("files can only go to the Shelf");
             }
-            let total: u64 = r.files.iter().map(|f| f.size).sum::<u64>().max(r.total_size);
+            // Saturating: crafted sizes must not wrap to something small. This is only the
+            // declared size; connection.rs also counts the bytes that actually arrive.
+            let total: u64 = r.files.iter().fold(0u64, |a, f| a.saturating_add(f.size)).max(r.total_size);
             if !caps.size_ok(total) {
                 return deny(&format!("larger than {} MB", caps.max_mb));
+            }
+            if r.files.iter().any(|f| base::fs::validate_file_name_no_traversal(&f.name).is_err()) {
+                return deny("bad file name");
             }
             for f in r.files.iter() {
                 log_transfer(&t.jti, "up", &format!("{}/{}", r.path, f.name), f.size, "");
@@ -401,6 +406,22 @@ mod tests {
         assert!(check_file_action(&up_only, &recv(s(&shelf), 1000)).is_ok());
         assert!(check_file_action(&up_only, &recv(s(&shelf), 5 * 1024 * 1024)).is_err(), "over max_mb");
         assert!(check_file_action(&up_only, &recv(s(&home.join("Documents")), 10)).is_err());
+        // sizes that would wrap to something small when added
+        let wrap = fa(file_action::Union::Receive(FileTransferReceiveRequest {
+            path: s(&shelf),
+            files: vec![
+                FileEntry { name: "a".into(), size: u64::MAX, ..Default::default() },
+                FileEntry { name: "b".into(), size: 2, ..Default::default() },
+            ],
+            ..Default::default()
+        }));
+        assert!(check_file_action(&up_only, &wrap).is_err(), "wrapped total");
+        let bad = fa(file_action::Union::Receive(FileTransferReceiveRequest {
+            path: s(&shelf),
+            files: vec![FileEntry { name: "../../x".into(), size: 1, ..Default::default() }],
+            ..Default::default()
+        }));
+        assert!(check_file_action(&up_only, &bad).is_err(), "../ in a file name");
 
         // rename can't move things out
         let ren = |name: &str| fa(file_action::Union::Rename(FileRename { path: s(&shelf.join("small.pdf")), new_name: name.into(), ..Default::default() }));

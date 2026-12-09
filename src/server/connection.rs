@@ -398,6 +398,9 @@ pub struct Connection {
     desk_route: &'static str,
     desk_peer: SocketAddr,
     desk_delay_written: Option<std::time::Instant>,
+    // Desk Gateway: bytes actually written to this Mac in this session (decompressed), held
+    // to the ticket's max_mb. The size a peer declares up front is only a first check.
+    desk_up_bytes: u64,
     last_test_delay: Option<Instant>,
     network_delay: u32,
     lock_after_session_end: bool,
@@ -620,6 +623,7 @@ impl Connection {
             desk_route: "",
             desk_peer: addr,
             desk_delay_written: None,
+            desk_up_bytes: 0,
             last_test_delay: None,
             network_delay: 0,
             lock_after_session_end: false,
@@ -4029,6 +4033,21 @@ impl Connection {
                 }
                 Some(message::Union::FileResponse(fr)) => match fr.union {
                     Some(file_response::Union::Block(block)) => {
+                        if let Some(t) = self.desk.as_ref() {
+                            let n = if block.compressed {
+                                hbb_common::compress::decompress(&block.data).len()
+                            } else {
+                                block.data.len()
+                            } as u64;
+                            self.desk_up_bytes = self.desk_up_bytes.saturating_add(n);
+                            if !t.caps.size_ok(self.desk_up_bytes) {
+                                let max_mb = t.caps.max_mb;
+                                log::warn!("Desk: upload stopped, over {} MB in this session", max_mb);
+                                self.send_fs(ipc::FS::CancelWrite { id: block.id });
+                                self.send(fs::new_error(block.id, format!("Desk: more than {} MB sent to this Mac in this session", max_mb), block.file_num)).await;
+                                return true;
+                            }
+                        }
                         self.send_fs(ipc::FS::WriteBlock {
                             id: block.id,
                             file_num: block.file_num,
@@ -4156,7 +4175,10 @@ impl Connection {
                     }
                     #[cfg(feature = "flutter")]
                     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                    Some(misc::Union::SwitchSidesRequest(s)) => {
+                    // Desk Gateway (host build): never switch sides. The peer names `my_id` itself
+                    // (the ticket doesn't bind it), so this would make the Mac dial out to an
+                    // address of the peer's choosing. Ignored; the `_` arm below drops it.
+                    Some(misc::Union::SwitchSidesRequest(s)) if self.desk.is_none() && !crate::desk::is_host() => {
                         if let Ok(uuid) = uuid::Uuid::from_slice(&s.uuid.to_vec()[..]) {
                             if crate::server::insert_pending_switch_sides_uuid(
                                 self.lr.my_id.clone(),
