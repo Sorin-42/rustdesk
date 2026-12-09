@@ -31,6 +31,13 @@ final String _feed = () {
 
 typedef DeskFetch = Future<String> Function(String path);
 
+/// "Check for updates": desk-agent 0.1.3+ answers POST /api/update-check (header X-Desk-Host: 1).
+Future<String> _httpPost(String path) async {
+  final r = await http.post(Uri.parse('$_feed$path'), headers: {'X-Desk-Host': '1'}).timeout(const Duration(seconds: 4));
+  if (r.statusCode != 200) throw 'HTTP ${r.statusCode}';
+  return utf8.decode(r.bodyBytes);
+}
+
 Future<String> _httpFetch(String path) async {
   final r = await http.get(Uri.parse('$_feed$path')).timeout(const Duration(seconds: 4));
   if (r.statusCode != 200) throw 'HTTP ${r.statusCode}';
@@ -39,9 +46,10 @@ Future<String> _httpFetch(String path) async {
 
 class DeskCodesPage extends StatefulWidget {
   final DeskFetch fetch;
+  final DeskFetch post;
   final Duration every;
   final DeskHostSystem system; // "Sign out this Mac"
-  const DeskCodesPage({Key? key, this.fetch = _httpFetch, this.every = const Duration(seconds: 3), this.system = const DeskHostSystem()})
+  const DeskCodesPage({Key? key, this.fetch = _httpFetch, this.post = _httpPost, this.every = const Duration(seconds: 3), this.system = const DeskHostSystem()})
       : super(key: key);
 
   @override
@@ -56,6 +64,8 @@ class _DeskCodesPageState extends State<DeskCodesPage> with AutomaticKeepAliveCl
   String? _error;
   bool _loaded = false;
   Timer? _poll;
+  bool _asked = false; // "Check for updates" pressed: show the result
+  String _checkError = '';
 
   @override
   bool get wantKeepAlive => true;
@@ -311,6 +321,47 @@ class _DeskCodesPageState extends State<DeskCodesPage> with AutomaticKeepAliveCl
     );
   }
 
+  Future<void> _checkUpdates() async {
+    setState(() {
+      _asked = true;
+      _checkError = '';
+    });
+    try {
+      final v = jsonDecode(await widget.post('/api/update-check')) as Map<String, dynamic>;
+      if (mounted && v['update'] is Map) setState(() => _st = {..._st, 'update': v['update']});
+    } catch (e) {
+      if (mounted) setState(() => _checkError = '$e'.contains('404') ? tr('upd_agent_old') : '${tr('upd_error')} $e');
+    }
+  }
+
+  Widget _updateLine() {
+    final u = _st['update'] is Map ? _st['update'] as Map : const {};
+    final busy = u['checking'] == true || u['requested'] == true;
+    String note = '';
+    Color color = DeskColors.muted;
+    if (_checkError.isNotEmpty) {
+      (note, color) = (_checkError, DeskColors.red);
+    } else if (busy && _asked) {
+      note = tr('upd_checking');
+    } else if (_asked && ((u['checked_at'] ?? 0) as num) > 0) {
+      final msg = (u['message'] ?? '').toString();
+      (note, color) = switch (u['outcome']) {
+        'up_to_date' => (tr('upd_up_to_date'), DeskColors.greenText),
+        'waiting' => (tr('upd_waiting'), DeskColors.ink),
+        'installed' => (tr('upd_installed'), DeskColors.ink),
+        'off' => (tr('upd_off'), DeskColors.muted),
+        _ => ('${tr('upd_error')} $msg', DeskColors.red),
+      };
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      DeskButton(tr('check_updates'), primary: false, busy: busy && _asked, onPressed: _checkUpdates),
+      if (note.isNotEmpty) ...[
+        const SizedBox(height: 6),
+        Text(note, style: TextStyle(fontSize: 12, color: color, height: 1.4)),
+      ],
+    ]);
+  }
+
   Widget _thisMac() {
     Widget row(String k, String v, [Color? c]) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 5),
@@ -335,11 +386,14 @@ class _DeskCodesPageState extends State<DeskCodesPage> with AutomaticKeepAliveCl
                 mode == 'dedicated' ? '${tr('mode_dedicated')}${assigned.isNotEmpty ? ' · ${assigned.replaceFirst('op_', '')}' : ''}' : (mode == 'unassigned' ? tr('mode_unassigned') : (mode.isEmpty ? '—' : tr('mode_shared')))),
             row(tr('server_conn'), _st['server_ok'] == true ? tr('connected') : tr('not_connected'),
                 _st['server_ok'] == true ? DeskColors.greenText : DeskColors.red),
+            row(tr('host_version'), (_st['version'] ?? '—').toString()),
           ]),
         ),
         const SizedBox(height: 12),
         Text(tr('host_note'), style: const TextStyle(fontSize: 12, color: DeskColors.muted, height: 1.5)),
         const SizedBox(height: 14),
+        _updateLine(),
+        const SizedBox(height: 10),
         DeskButton(tr('mac_signout'), primary: false, onPressed: () async {
           if (await deskSignOutMac(context, widget.system, name: (_st['name'] ?? '').toString())) DeskHostHome.signedOut.value++;
         }),

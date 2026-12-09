@@ -389,6 +389,47 @@ void main() {
     });
   }
 
+  for (final lang in ['en', 'zh']) {
+    testWidgets('host app: This Mac → Check for updates asks the agent and says what it found ($lang)', (tester) async {
+      _size(tester, 1180, 760);
+      DeskLang.current.value = lang;
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      var checked = 0;
+      final posts = <String>[];
+      Future<String> fetch(String path) async {
+        final f = _hostFeed(now, connected: false);
+        if (path == '/api/status') {
+          return jsonEncode({...f['status'] as Map, 'version': '0.1.3',
+              'update': {'checking': false, 'requested': false, 'checked_at': checked, 'outcome': checked > 0 ? 'up_to_date' : '', 'message': 'up to date (0.1.3)'}});
+        }
+        return jsonEncode(f['codes']);
+      }
+      Future<String> post(String path) async {
+        posts.add(path);
+        checked = now; // the agent's next tick
+        return jsonEncode({'ok': true, 'update': {'checking': false, 'requested': true, 'checked_at': 0, 'outcome': '', 'message': ''}});
+      }
+
+      await tester.pumpWidget(_app(DeskCodesPage(fetch: fetch, post: post, every: const Duration(milliseconds: 300))));
+      await _settle(tester);
+      expect(find.text('0.1.3'), findsOneWidget, reason: 'Host version on the This Mac panel');
+      await tester.tap(find.text(tr('check_updates')));
+      await _settle(tester, 900);
+      expect(posts, ['/api/update-check']);
+      expect(find.text(tr('upd_up_to_date')), findsOneWidget);
+      await _shot(tester, '${lang}_14_host_check_updates');
+      await tester.pumpWidget(const SizedBox());
+      // an agent from before 0.1.3 doesn't know the request
+      await tester.pumpWidget(_app(DeskCodesPage(
+          key: const ValueKey('old'), fetch: fetch, post: (_) async => throw 'HTTP 404', every: const Duration(hours: 1))));
+      await _settle(tester);
+      await tester.tap(find.text(tr('check_updates')));
+      await _settle(tester);
+      expect(find.text(tr('upd_agent_old')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets('narrow windows lay out without overflow (sign-up, Macs, host)', (tester) async {
     _size(tester, 720, 900);
     final fake = _FakeUser();
