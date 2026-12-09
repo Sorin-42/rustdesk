@@ -4115,6 +4115,8 @@ void earlyAssert() {
 }
 
 void checkUpdate() {
+  // Desk builds update from their own signed feed (desk_update.dart), never RustDesk's.
+  if (DeskApi.isOperator || DeskApi.isHost) return;
   if (!isWeb) {
     if (!bind.isCustomClient()) {
       platformFFI.registerEventHandler(

@@ -134,6 +134,11 @@ Future<void> initEnv(String appType) async {
 void runMainApp(bool startService) async {
   // register uni links
   await initEnv(kAppTypeMain);
+  // Desk: the screens use a few small images; keep the decoded-image cache small (default 100 MB).
+  if (DeskApi.isOperator || DeskApi.isHost) {
+    PaintingBinding.instance.imageCache.maximumSizeBytes = 16 << 20;
+    PaintingBinding.instance.imageCache.maximumSize = 200;
+  }
   checkUpdate();
   // trigger connection status updater
   await bind.mainCheckConnectStatus();

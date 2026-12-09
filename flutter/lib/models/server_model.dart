@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/desk/desk_api.dart';
 import 'package:flutter_hbb/consts.dart';
 import 'package:flutter_hbb/main.dart';
 import 'package:flutter_hbb/mobile/pages/settings_page.dart';
@@ -186,9 +187,14 @@ class ServerModel with ChangeNotifier {
           await timerCallback();
         }
       });
-      Timer.periodic(Duration(milliseconds: 500), (timer) async {
-        await timerCallback();
-      });
+      // Desk: the user app serves nothing, so it doesn't poll the server state (it cost ~2.5% CPU
+      // at idle); the Host's main window checks every 2 s, the connection manager every 0.5 s.
+      if (!DeskApi.isOperator) {
+        final every = DeskApi.isHost && desktopType != DesktopType.cm ? 2000 : 500;
+        Timer.periodic(Duration(milliseconds: every), (timer) async {
+          await timerCallback();
+        });
+      }
     }
 
     // Initial keyboard status is off on iOS; Android syncs it from InputService natively.
