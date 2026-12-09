@@ -1990,6 +1990,16 @@ pub fn handle_application_should_open_untitled_file() {
     let x = std::env::args().nth(1).unwrap_or_default();
     if x == "--server" || x == "--cm" || x == "--tray" {
         std::thread::spawn(move || crate::handle_url_scheme("".to_lowercase()));
+    } else if x.is_empty() {
+        // Desk: the main window's own process (its Dock icon clicked after the window was closed,
+        // which only hides it): show the window again instead of doing nothing.
+        #[cfg(feature = "flutter")]
+        {
+            let event = serde_json::json!({"name": "on_url_scheme_received", "url": ""}).to_string();
+            if crate::flutter::push_global_event(crate::flutter::APP_TYPE_MAIN, event).is_none() {
+                log::warn!("Dock click: no main window to show");
+            }
+        }
     }
 }
 
