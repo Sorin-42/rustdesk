@@ -25,6 +25,7 @@ import 'package:flutter_hbb/models/shortcut_model.dart';
 import 'package:flutter_hbb/models/user_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
 import 'package:flutter_hbb/models/desktop_render_texture.dart';
+import 'package:flutter_hbb/desk/desk_link.dart';
 import 'package:flutter_hbb/models/terminal_model.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
@@ -279,6 +280,7 @@ class FfiModel with ChangeNotifier {
     } catch (e) {
       //
     }
+    DeskLink.refresh(peerId);
   }
 
   Widget? getConnectionImageText() {
@@ -3969,6 +3971,7 @@ class QualityMonitorModel with ChangeNotifier {
       }
       if (evt.containsKey('delay') && (evt['delay'] as String).isNotEmpty) {
         _data.delay = evt['delay'];
+        DeskLink.delay(parent.target?.id ?? '', _data.delay);
       }
       if (evt.containsKey('target_bitrate') &&
           (evt['target_bitrate'] as String).isNotEmpty) {

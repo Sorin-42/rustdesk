@@ -217,11 +217,19 @@ class _DeskCodesPageState extends State<DeskCodesPage> with AutomaticKeepAliveCl
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(tr('is_connected', {'name': name}), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
             if (since != null) Text(tr('since', {'t': _clock(since)}), style: const TextStyle(fontSize: 13, color: Color(0xFF5E3A26))),
+            if (_linkLine().isNotEmpty) Text(_linkLine(), key: const Key('desk-link'), style: const TextStyle(fontSize: 13, color: Color(0xFF5E3A26))),
           ]),
         ),
         if (addr.isNotEmpty) SelectableText(addr, style: const TextStyle(fontFamily: deskMono, fontSize: 13)),
       ]),
     );
+  }
+
+  /// "Direct (same network) · 12 ms" for the newest session; the delay only once it was measured.
+  String _linkLine() {
+    final links = ((_st['links'] as List?) ?? []).whereType<Map<String, dynamic>>().toList();
+    if (links.isEmpty) return '';
+    return deskLinkText(links.last['route']?.toString() ?? '', (links.last['delay_ms'] as num?)?.toInt());
   }
 
   /// The newest code big (dark card), then the last few messages for this address.

@@ -235,6 +235,13 @@ const Map<String, String> _en = {
   'server_down': 'Server unreachable',
   'agent_down': 'The Desk agent on this Mac isn\'t answering yet',
   'is_connected': '{name} is connected',
+  'link_lan': 'Direct connection (same network)',
+  'link_p2p': 'Direct connection (P2P)',
+  'link_relay': 'Through the relay server',
+  'link_why_strict_nat': 'P2P tried; a router blocks it (strict NAT)',
+  'link_why_no_answer': 'P2P tried; no answer in time',
+  'link_why_forced': 'relay set in settings',
+  'link_why_not_tried': 'P2P not tried',
   'since': 'since {t} · ends when they disconnect',
   'your_codes': 'Your codes',
   'copy_code': 'Copy code',
@@ -419,6 +426,13 @@ const Map<String, String> _zh = {
   'server_down': '无法连接服务器',
   'agent_down': '本机 Desk 代理暂无响应',
   'is_connected': '{name} 正在使用',
+  'link_lan': '直连（同一网络）',
+  'link_p2p': '直连（P2P）',
+  'link_relay': '经中继服务器',
+  'link_why_strict_nat': '已尝试 P2P；路由器不允许（严格 NAT）',
+  'link_why_no_answer': '已尝试 P2P；未及时响应',
+  'link_why_forced': '设置为使用中继',
+  'link_why_not_tried': '未尝试 P2P',
   'since': '{t} 开始 · 断开后结束',
   'your_codes': '你的验证码',
   'copy_code': '复制验证码',
@@ -621,4 +635,14 @@ class DeskStatusDot extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       Container(width: size, height: size, decoration: BoxDecoration(color: color, shape: BoxShape.circle));
+}
+
+/// The connection route in words, plus the measured round trip when there is one (never an address).
+String deskLinkText(String route, int? delayMs, {String why = ''}) {
+  final name = switch (route) { 'lan' => tr('link_lan'), 'p2p' => tr('link_p2p'), 'relay' => tr('link_relay'), _ => '' };
+  if (name.isEmpty) return '';
+  final parts = [name];
+  if (route == 'relay' && why.isNotEmpty) parts.add(tr('link_why_$why'));
+  if (delayMs != null && delayMs > 0) parts.add('$delayMs ms');
+  return parts.join(' · ');
 }

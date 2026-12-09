@@ -544,6 +544,7 @@ pub fn call_json(method: &str, args: &str) -> String {
         "update_status" => Ok(super::update::status()),
         "update_check" => Ok(super::update::check_now()),
         "update_install" => super::update::install_now().map_err(|e| ApiErr::local("update", &e)),
+        "route" => Ok(route(&s("peer"))),
         "reset_local" => {
             wipe();
             Ok(json!({"ok": true}))
@@ -580,5 +581,51 @@ mod user_app_tests {
         for a in ["", "--connect", "--cm", "--version"] {
             assert!(!super::not_for_user_app(a), "{a}");
         }
+    }
+}
+
+static ROUTES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Value>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// How the last connection to `peer` was made, for the session window (never an address).
+pub fn set_route(peer: &str, v: Value) {
+    ROUTES.lock().unwrap().insert(peer.to_owned(), v);
+}
+
+fn route(peer: &str) -> Value {
+    ROUTES.lock().unwrap().get(peer).cloned().unwrap_or_else(|| json!({"route": ""}))
+}
+
+/// route: "relay" | "lan" | "p2p"; for a relay, why there is no direct path.
+pub fn route_summary(relay: bool, local: bool, forced: bool, tried_direct: bool, strict_nat: bool) -> Value {
+    if !relay {
+        return json!({"route": if local { "lan" } else { "p2p" }});
+    }
+    let why = if forced {
+        "forced"
+    } else if !tried_direct {
+        "not_tried"
+    } else if strict_nat {
+        "strict_nat"
+    } else {
+        "no_answer"
+    };
+    json!({"route": "relay", "p2p_tried": tried_direct && !forced, "why": why})
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+    #[test]
+    fn routes_are_named_without_addresses() {
+        assert_eq!(route_summary(false, true, false, true, false)["route"], "lan");
+        assert_eq!(route_summary(false, false, false, true, false)["route"], "p2p");
+        let r = route_summary(true, false, false, true, true);
+        assert_eq!((r["route"].as_str(), r["why"].as_str(), r["p2p_tried"].as_bool()), (Some("relay"), Some("strict_nat"), Some(true)));
+        assert_eq!(route_summary(true, false, true, true, false)["why"], "forced");
+        assert_eq!(route_summary(true, false, false, true, false)["why"], "no_answer");
+        set_route("123", route_summary(true, false, false, false, false));
+        assert_eq!(route("123")["why"], "not_tried");
+        assert_eq!(route("nope")["route"], "");
     }
 }

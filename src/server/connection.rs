@@ -395,6 +395,9 @@ pub struct Connection {
     /// Desk Gateway: the verified ticket of this session (host build), and when it began.
     desk: Option<desk_auth::Ticket>,
     desk_started: Option<Instant>,
+    desk_route: &'static str,
+    desk_peer: SocketAddr,
+    desk_delay_written: Option<std::time::Instant>,
     last_test_delay: Option<Instant>,
     network_delay: u32,
     lock_after_session_end: bool,
@@ -614,6 +617,9 @@ impl Connection {
             control_permissions,
             desk: None,
             desk_started: None,
+            desk_route: "",
+            desk_peer: addr,
+            desk_delay_written: None,
             last_test_delay: None,
             network_delay: 0,
             lock_after_session_end: false,
@@ -3139,7 +3145,8 @@ impl Connection {
 
             if let Some(t) = desk_grant {
                 self.require_2fa = None;
-                crate::desk::host::session_started(&t);
+                self.desk_route = crate::desk::host::route_of(self.desk_peer);
+                crate::desk::host::session_started(&t, self.desk_route);
                 log::info!("Desk: session {} for {} ({:?}, {:?})", t.jti, t.sub, t.perm, t.mode);
                 self.desk = Some(t);
                 self.desk_started = Some(Instant::now());
@@ -3277,6 +3284,9 @@ impl Connection {
                         .unwrap()
                         .user_network_delay(self.inner.id(), new_delay);
                     self.network_delay = new_delay;
+                    if let Some(t) = self.desk.as_ref() {
+                        crate::desk::host::session_delay(t, self.desk_route, new_delay, &mut self.desk_delay_written);
+                    }
                 }
             }
         } else if let Some(message::Union::SwitchSidesResponse(_s)) = msg.union {

@@ -155,7 +155,7 @@ fn operator_mediator_agent_host() {
     assert_eq!(super::host::verify_login(&lrf, challenge).unwrap().perm, Perm::Files);
 
     // ---- the session runs; the owner revokes alice → agent → terminate marker → session ends
-    super::host::session_started(&t);
+    super::host::session_started(&t, "lan");
     wait_for("hosts shows the Mac busy", 15, || app("hosts", json!({}))["hosts"][0]["busy_is_me"] == true);
     assert!(super::host::should_end(&t, std::time::Instant::now()).is_none());
     ctl(&["revoke", "alice"]);

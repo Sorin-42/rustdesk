@@ -420,6 +420,7 @@ async fn create_relay_connection_(
         ..Default::default()
     });
     stream.send(&msg_out).await?;
+    crate::desk::host::relayed(peer_addr);
     create_tcp_connection(server, stream, peer_addr, secure, meta).await?;
     Ok(())
 }

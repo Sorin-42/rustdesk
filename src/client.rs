@@ -1533,6 +1533,7 @@ impl Client {
         // Prefer P2P: a direct result wins outright, a relayed WebRTC (TURN) is held for the
         // window so a direct punch can still land. Falls back to plain select_ok when only one
         // kind is present.
+        let desk_tried_direct = !direct_futures.is_empty() || webrtc_fut.is_some();
         let direct_result = match (webrtc_fut, direct_futures.is_empty()) {
             (Some(webrtc_fut), false) => {
                 race_transports_prefer_webrtc(
@@ -1587,6 +1588,16 @@ impl Client {
             }
         }
         let mut conn = conn?;
+        crate::desk::operator::set_route(
+            peer_id,
+            crate::desk::operator::route_summary(
+                typ == "Relay",
+                is_local,
+                interface.is_force_relay(),
+                desk_tried_direct,
+                peer_nat_type == NatType::SYMMETRIC || my_nat_type == NatType::SYMMETRIC as i32,
+            ),
+        );
         log::info!(
             "{:?} used to establish {typ} connection with {} punch",
             start.elapsed(),

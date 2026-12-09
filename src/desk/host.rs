@@ -79,13 +79,62 @@ pub fn kind_allowed(t: &Ticket, file_transfer: bool, other: bool) -> Result<(), 
     }
 }
 
-pub fn session_started(t: &Ticket) {
+pub fn session_started(t: &Ticket, route: &str) {
+    write_session(t, route, None);
+}
+
+fn write_session(t: &Ticket, route: &str, delay_ms: Option<u32>) {
     let dir = state_dir().join("sessions");
-    let body = serde_json::json!({"jti": t.jti, "sub": t.sub, "perm": t.perm, "mode": t.mode, "caps": t.caps,
-                                  "started": desk_auth::now(), "max": t.max, "pid": std::process::id()});
+    let mut body = serde_json::json!({"jti": t.jti, "sub": t.sub, "perm": t.perm, "mode": t.mode, "caps": t.caps,
+                                      "started": desk_auth::now(), "max": t.max, "pid": std::process::id(), "route": route});
+    if let Some(d) = delay_ms {
+        body["delay_ms"] = d.into();
+    }
+    if let Ok(old) = std::fs::read(dir.join(format!("{}.json", t.jti))) {
+        if let Ok(old) = serde_json::from_slice::<serde_json::Value>(&old) {
+            body["started"] = old["started"].clone(); // keep the first start time on updates
+        }
+    }
     if let Err(e) = std::fs::write(dir.join(format!("{}.json", t.jti)), body.to_string()) {
         log::error!("Desk: cannot record session {} in {}: {e}", t.jti, dir.display());
     }
+}
+
+/// The latest measured round trip (the in-session TestDelay exchange), for the Host app's panel.
+/// Written at most every 2 s; nothing is shown before the first measurement.
+pub fn session_delay(t: &Ticket, route: &str, delay_ms: u32, last: &mut Option<std::time::Instant>) {
+    if last.is_some_and(|l| l.elapsed() < std::time::Duration::from_secs(2)) {
+        return;
+    }
+    *last = Some(std::time::Instant::now());
+    write_session(t, route, Some(delay_ms));
+}
+
+static RELAYED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<std::net::SocketAddr, std::time::Instant>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// A connection that arrives through the relay server (create_relay_connection).
+pub fn relayed(peer: std::net::SocketAddr) {
+    let mut m = RELAYED.lock().unwrap();
+    m.retain(|_, t| t.elapsed() < std::time::Duration::from_secs(120));
+    m.insert(hbb_common::try_into_v4(peer), std::time::Instant::now());
+}
+
+/// "relay", "lan" (a private address answered directly) or "p2p" (a direct path across the internet).
+pub fn route_of(peer: std::net::SocketAddr) -> &'static str {
+    let peer = hbb_common::try_into_v4(peer);
+    if RELAYED.lock().unwrap().remove(&peer).is_some() {
+        return "relay";
+    }
+    route_by_address(peer.ip())
+}
+
+pub fn route_by_address(ip: std::net::IpAddr) -> &'static str {
+    let lan = match ip {
+        std::net::IpAddr::V4(v) => v.is_private() || v.is_link_local() || v.is_loopback(),
+        std::net::IpAddr::V6(v) => v.is_loopback() || (v.segments()[0] & 0xfe00) == 0xfc00 || (v.segments()[0] & 0xffc0) == 0xfe80,
+    };
+    if lan { "lan" } else { "p2p" }
 }
 
 pub fn session_ended(jti: &str) {
@@ -365,5 +414,16 @@ mod tests {
     fn only_server_and_tray_are_stopped() {
         assert!(other_server_arg("--server") && other_server_arg("--tray"));
         assert!(!other_server_arg("") && !other_server_arg("--cm") && !other_server_arg("--service"));
+    }
+
+    #[test]
+    fn route_by_address_tells_lan_from_internet() {
+        let r = |a: &str| route_by_address(a.parse().unwrap());
+        assert_eq!((r("192.168.1.20"), r("10.0.0.5"), r("172.16.3.1"), r("fe80::1")), ("lan", "lan", "lan", "lan"));
+        assert_eq!((r("8.8.8.8"), r("2001:db8::1")), ("p2p", "p2p"));
+        let peer: std::net::SocketAddr = "203.0.113.7:5000".parse().unwrap();
+        relayed(peer);
+        assert_eq!(route_of(peer), "relay");
+        assert_eq!(route_of(peer), "p2p", "a relay mark is used once");
     }
 }

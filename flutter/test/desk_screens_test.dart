@@ -138,6 +138,7 @@ Map<String, dynamic> _hostFeed(int now, {required bool connected}) => {
       'status': {
         'name': 'mac-02', 'host_id': 'host_mac02', 'registered': true, 'server_ok': true, 'mode': 'shared',
         'state': connected ? 'busy' : 'ready', 'version': '0.1.0', 'now': now,
+        'links': connected ? [{'route': 'relay', 'delay_ms': 48, 'started': now - 25 * 60}] : [],
         'connected': connected ? [{'operator': 'op_ana_li', 'name': 'Ana Li', 'username': 'ana', 'address': 'ana@entrox.dev', 'since': now - 25 * 60}] : [],
       },
       'codes': {
@@ -379,6 +380,7 @@ void main() {
       connected = true;
       await _settle(tester, 1200);
       expect(find.text(tr('is_connected', {'name': 'Ana Li'})), findsOneWidget);
+      expect(find.text('${tr('link_relay')} · 48 ms'), findsOneWidget, reason: 'route and the measured round trip');
       expect(find.text('482 913'), findsOneWidget);
       expect(find.text('615 087'), findsOneWidget, reason: 'the shared address assigned to her');
       await _shot(tester, '${lang}_12_host_connected');
@@ -455,5 +457,12 @@ void main() {
     expect(find.text('482 913'), findsOneWidget);
     await _shot(tester, 'en_13_host_narrow');
     await tester.pumpWidget(const SizedBox());
+  });
+
+  test('the connection route is named, with a delay only once measured', () {
+    expect(deskLinkText('lan', null), tr('link_lan'));
+    expect(deskLinkText('p2p', 12), '${tr('link_p2p')} · 12 ms');
+    expect(deskLinkText('relay', null, why: 'strict_nat'), '${tr('link_relay')} · ${tr('link_why_strict_nat')}');
+    expect(deskLinkText('', 30), '');
   });
 }
