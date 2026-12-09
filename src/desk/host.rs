@@ -92,6 +92,38 @@ pub fn session_ended(jti: &str) {
     let _ = std::fs::remove_file(state_dir().join("sessions").join(format!("{jti}.json")));
 }
 
+/// Stop other `--server` / `--tray` processes of this app run by the same user, so the menu bar has
+/// one icon and one server answers connections. Returns how many were stopped.
+#[cfg(target_os = "macos")]
+pub fn end_other_servers() -> usize {
+    use hbb_common::sysinfo::System;
+    let mut sys = System::new();
+    sys.refresh_processes();
+    let me = std::process::id().to_string();
+    let exe = std::env::current_exe().ok().and_then(|p| p.canonicalize().ok());
+    let my_uid = sys.process((std::process::id() as usize).into()).and_then(|p| p.user_id().cloned());
+    let mut n = 0;
+    for (_, p) in sys.processes() {
+        if p.pid().to_string() == me || p.user_id().cloned() != my_uid {
+            continue;
+        }
+        if exe.is_none() || p.exe().canonicalize().ok() != exe {
+            continue;
+        }
+        let arg = p.cmd().get(1).map(|a| a.as_str()).unwrap_or("");
+        if other_server_arg(arg) && p.kill() {
+            log::warn!("Desk: stopped an older {arg} (pid {})", p.pid());
+            n += 1;
+        }
+    }
+    n
+}
+
+/// The process kinds that draw the menu-bar icon / run the server.
+pub fn other_server_arg(arg: &str) -> bool {
+    arg == "--server" || arg == "--tray"
+}
+
 /// Called every second by the connection: the agent's terminate marker, or the ticket's cap.
 pub fn should_end(t: &Ticket, started: std::time::Instant) -> Option<String> {
     let marker = state_dir().join("terminate").join(&t.jti);
@@ -327,5 +359,11 @@ mod tests {
         assert!(check_file_action(&both, &ren("../Documents/x.pdf")).is_err());
 
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn only_server_and_tray_are_stopped() {
+        assert!(other_server_arg("--server") && other_server_arg("--tray"));
+        assert!(!other_server_arg("") && !other_server_arg("--cm") && !other_server_arg("--service"));
     }
 }

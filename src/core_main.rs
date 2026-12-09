@@ -416,6 +416,9 @@ pub fn core_main() -> Option<CoreMainAction> {
             }
             #[cfg(target_os = "macos")]
             {
+                // Desk: each --server draws a menu-bar icon; one left from an earlier start (an
+                // update, a second launch) gave the Mac several. The newest one stays.
+                crate::desk::host::end_other_servers();
                 let handler = std::thread::spawn(move || crate::start_server(true, false));
                 crate::tray::start_tray();
                 // prevent server exit when encountering errors from tray
